@@ -32,9 +32,10 @@
 
   // Keyboard & Mouse tracking
   const keysDown = new Set();
-  let pendingLeftClick = false;
+  let leftMouseDown = false;
+  let leftMouseTapped = false;
   const prevActions = {
-    p1Shoot: false, p1Pass: false, p1Tackle: false, p1Chop: false, p1Finesse: false, p1Trivela: false, p1Switch: false,
+    p1Shoot: false, p1Pass: false, p1Tackle: false, p1Rainbow: false, p1Chop: false, p1Finesse: false, p1Trivela: false, p1Switch: false,
     p2Shoot: false, p2Pass: false, p2Tackle: false, p2Chop: false, p2Finesse: false, p2Trivela: false, p2Switch: false, p2Rainbow: false
   };
 
@@ -243,7 +244,7 @@
       el.btnJoin.textContent = 'Join Room';
       el.btnJoin.style.background = '#e2e8f0'; el.btnJoin.style.borderColor = '#ffffff'; el.btnJoin.style.color = '#0f172a';
       el.menuControlsStrip.innerHTML =
-        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • Space+K Finesse • J Trivela • F Pass • E Tackle • L-Click 🌈 • 1 Chop</div>' +
+        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • L-Click Shoot • L-Click+K Finesse • J Trivela • Space 🌈 • 1 Chop • F Pass • E Tackle</div>' +
         '<div><strong style="color:#ffffff;">Player 2 (Real Madrid):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • ; 🌈 • \' Chop • RShift Switch • RCtrl Sprint</div>';
     }
 
@@ -259,8 +260,8 @@
         '<kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Dive Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Fend/Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint';
     } else {
       el.p1KeysHint.innerHTML =
-        '<kbd>WASD</kbd> Move • <kbd>Space</kbd> Shoot • <kbd>Space+K</kbd> Finesse • <kbd>J</kbd> Trivela<br />' +
-        '<kbd>F</kbd> Pass • <kbd>E</kbd> Tackle • <kbd>L-Click</kbd> 🌈 • <kbd>1</kbd> Chop • <kbd>Q</kbd> Switch';
+        '<kbd>WASD</kbd> Move • <kbd>L-Click</kbd> Shoot • <kbd>L-Click+K</kbd> Finesse • <kbd>J</kbd> Trivela<br />' +
+        '<kbd>Space</kbd> 🌈 • <kbd>1</kbd> Chop • <kbd>F</kbd> Pass • <kbd>E</kbd> Tackle • <kbd>Q</kbd> Switch';
     }
 
     // Switch 3D stadium pitch, goals, and ball immediately!
@@ -855,7 +856,7 @@
     } else if (isClient) {
       el.p2KeysHint.innerHTML = isRugby
         ? '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrows</kbd> Run • <kbd>Space</kbd>/<kbd>Enter</kbd> Kick<br /><kbd>F</kbd>/<kbd>/</kbd> Pass • <kbd>E</kbd>/<kbd>/</kbd> Dive Tackle • <kbd>Q</kbd>/<kbd>RShift</kbd> Fend/Switch'
-        : '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrows</kbd> Move • <kbd>Space</kbd>/<kbd>Enter</kbd> Shoot<br /><kbd>F</kbd>/<kbd>/</kbd> Pass • <kbd>E</kbd>/<kbd>/</kbd> Tackle • <kbd>Q</kbd>/<kbd>RShift</kbd> Switch';
+        : '<kbd>WASD</kbd>/<kbd>Arrows</kbd> Move • <kbd>L-Click</kbd>/<kbd>Enter</kbd> Shoot • <kbd>Space</kbd> 🌈<br /><kbd>F</kbd>/<kbd>/</kbd> Pass • <kbd>E</kbd>/<kbd>/</kbd> Tackle • <kbd>1</kbd> Chop • <kbd>Q</kbd> Switch';
     } else {
       el.p2KeysHint.innerHTML = isRugby
         ? '<kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> Run &nbsp;•&nbsp; <kbd>Enter</kbd> Kick (Hold)<br /><kbd>/</kbd> Pass/Dive Tackle &nbsp;•&nbsp; <kbd>RShift</kbd> Fend/Switch &nbsp;•&nbsp; <kbd>RCtrl</kbd> Sprint'
@@ -919,13 +920,21 @@
 
     window.addEventListener('blur', () => {
       keysDown.clear();
-      pendingLeftClick = false;
+      leftMouseDown = false;
+      leftMouseTapped = false;
     });
 
-    // Left Click on the 3D stadium pitch triggers Rainbow Flick in Football mode!
+    // Left Mouse Click charges & fires Shoot in Football mode!
     el.container.addEventListener('mousedown', (e) => {
       if (e.button === 0 && appMode === 'playing' && matchState && matchState.sport !== 'rugby') {
-        pendingLeftClick = true;
+        leftMouseDown = true;
+        leftMouseTapped = true;
+      }
+    });
+
+    window.addEventListener('mouseup', (e) => {
+      if (e.button === 0) {
+        leftMouseDown = false;
       }
     });
   }
@@ -977,7 +986,11 @@
           dir = { mx: gp.ax, mz: gp.ay };
         }
       }
-      const shootNow = keysDown.has('Space') || keysDown.has('Enter') || keysDown.has('Numpad0') || (gp && gp.shoot);
+      const shootNow = isRugby
+        ? (keysDown.has('Space') || keysDown.has('Enter') || keysDown.has('Numpad0') || (gp && gp.shoot))
+        : (leftMouseDown || keysDown.has('Enter') || keysDown.has('Numpad0') || (gp && gp.shoot));
+      const fastMouseTap = !isRugby && leftMouseTapped && !leftMouseDown;
+      const rainbowNow = !isRugby && keysDown.has('Space');
       const passNow = isRugby
         ? (keysDown.has('KeyF') || keysDown.has('Slash') || (gp && gp.pass))
         : (keysDown.has('KeyE') || keysDown.has('KeyF') || keysDown.has('Slash') || (gp && gp.pass));
@@ -994,10 +1007,10 @@
         mx: dir.mx, mz: dir.mz,
         sprint: sprintNow,
         shootHeld: shootNow,
-        shootReleased: prevActions.p2Shoot && !shootNow,
+        shootReleased: (prevActions.p2Shoot && !shootNow) || fastMouseTap,
         passPressed: !prevActions.p2Pass && passNow,
         tacklePressed: isRugby ? (!prevActions.p2Tackle && tackleNow) : undefined,
-        rainbowPressed: !isRugby && pendingLeftClick,
+        rainbowPressed: !prevActions.p2Rainbow && rainbowNow,
         chopPressed: !prevActions.p2Chop && chopNow,
         finesseHeld: finNow,
         finessePressed: !prevActions.p2Finesse && finNow,
@@ -1005,10 +1018,11 @@
         trivelaPressed: !prevActions.p2Trivela && trivNow,
         switchPressed: !prevActions.p2Switch && swNow
       };
-      pendingLeftClick = false;
+      leftMouseTapped = false;
       prevActions.p2Shoot = shootNow;
       prevActions.p2Pass = passNow;
       prevActions.p2Tackle = tackleNow;
+      prevActions.p2Rainbow = rainbowNow;
       prevActions.p2Chop = chopNow;
       prevActions.p2Finesse = finNow;
       prevActions.p2Trivela = trivNow;
@@ -1026,7 +1040,11 @@
     if (gp1 && (gp1.ax !== 0 || gp1.ay !== 0)) {
       d1 = (camMode === 'split' || camMode === 'action') ? { mx: -gp1.ay, mz: gp1.ax } : { mx: gp1.ax, mz: gp1.ay };
     }
-    const p1ShootNow = keysDown.has('Space') || (gp1 && gp1.shoot);
+    const p1ShootNow = isRugby
+      ? (keysDown.has('Space') || (gp1 && gp1.shoot))
+      : (leftMouseDown || (gp1 && gp1.shoot));
+    const p1FastMouseTap = !isRugby && leftMouseTapped && !leftMouseDown;
+    const p1RainbowNow = !isRugby && keysDown.has('Space');
     const p1PassNow = isRugby
       ? (keysDown.has('KeyF') || (gp1 && gp1.pass))
       : (keysDown.has('KeyE') || keysDown.has('KeyF') || (gp1 && gp1.pass));
@@ -1043,10 +1061,10 @@
       mx: d1.mx, mz: d1.mz,
       sprint: p1Sprint,
       shootHeld: p1ShootNow,
-      shootReleased: prevActions.p1Shoot && !p1ShootNow,
+      shootReleased: (prevActions.p1Shoot && !p1ShootNow) || p1FastMouseTap,
       passPressed: !prevActions.p1Pass && p1PassNow,
       tacklePressed: isRugby ? (!prevActions.p1Tackle && p1TackleNow) : undefined,
-      rainbowPressed: !isRugby && pendingLeftClick,
+      rainbowPressed: !prevActions.p1Rainbow && p1RainbowNow,
       chopPressed: !prevActions.p1Chop && p1ChopNow,
       finesseHeld: p1FinNow,
       finessePressed: !prevActions.p1Finesse && p1FinNow,
@@ -1054,10 +1072,11 @@
       trivelaPressed: !prevActions.p1Trivela && p1TrivNow,
       switchPressed: !prevActions.p1Switch && p1SwNow
     };
-    pendingLeftClick = false;
+    leftMouseTapped = false;
     prevActions.p1Shoot = p1ShootNow;
     prevActions.p1Pass = p1PassNow;
     prevActions.p1Tackle = p1TackleNow;
+    prevActions.p1Rainbow = p1RainbowNow;
     prevActions.p1Chop = p1ChopNow;
     prevActions.p1Finesse = p1FinNow;
     prevActions.p1Trivela = p1TrivNow;
@@ -1295,7 +1314,7 @@
           bannerKey = 'fk-aim-' + fk.team;
           el.centerBanner.classList.add('hidden');
           if (isHumanKicker) {
-            showToast('⚽ FREE KICK: Aim with Move keys • Hold Space/Enter to Shoot • F / / to Pass!', 3500);
+            showToast('⚽ FREE KICK: Aim with Move keys • Hold L-Click/Enter to Shoot • F / / to Pass!', 3500);
           }
         }
       }
