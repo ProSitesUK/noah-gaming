@@ -507,7 +507,9 @@ window.GameNetwork = (function () {
         +state.ball.x.toFixed(2), +state.ball.y.toFixed(2), +state.ball.z.toFixed(2),
         +state.ball.vx.toFixed(2), +state.ball.vy.toFixed(2), +state.ball.vz.toFixed(2),
         state.ball.ownerId,
-        +(state.ball.rainbowTrail || 0).toFixed(2)
+        +(state.ball.rainbowTrail || 0).toFixed(2),
+        +(state.ball.curveTrail || 0).toFixed(2),
+        state.ball.curveType || ''
       ],
       p: state.players.map((pl) => [
         pl.id, pl.team, pl.role, pl.number,
@@ -590,6 +592,8 @@ window.GameNetwork = (function () {
     state.ball.vx = b[3]; state.ball.vy = b[4]; state.ball.vz = b[5];
     state.ball.ownerId = b[6];
     state.ball.rainbowTrail = b[7] || 0;
+    state.ball.curveTrail = b[8] || 0;
+    state.ball.curveType = b[9] || '';
 
     // Sync player list if format or sport changed
     const needsRebuild = state.players.length !== snap.p.length ||

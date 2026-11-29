@@ -33,8 +33,8 @@
   const keysDown = new Set();
   let pendingLeftClick = false;
   const prevActions = {
-    p1Shoot: false, p1Pass: false, p1Tackle: false, p1Chop: false, p1Switch: false,
-    p2Shoot: false, p2Pass: false, p2Tackle: false, p2Chop: false, p2Switch: false, p2Rainbow: false
+    p1Shoot: false, p1Pass: false, p1Tackle: false, p1Chop: false, p1Finesse: false, p1Trivela: false, p1Switch: false,
+    p2Shoot: false, p2Pass: false, p2Tackle: false, p2Chop: false, p2Finesse: false, p2Trivela: false, p2Switch: false, p2Rainbow: false
   };
 
   let lastTime = performance.now();
@@ -231,8 +231,8 @@
       el.btnJoin.textContent = 'Join as Real Madrid';
       el.btnJoin.style.background = '#e2e8f0'; el.btnJoin.style.borderColor = '#ffffff'; el.btnJoin.style.color = '#0f172a';
       el.menuControlsStrip.innerHTML =
-        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • F Pass • E Tackle • L-Click 🌈 Flick • 1 Ronaldo Chop • Q Switch • LShift Sprint</div>' +
-        '<div><strong style="color:#ffffff;">Player 2 (Real Madrid):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • ; 🌈 Flick • \' Chop • RShift Switch • RCtrl Sprint</div>';
+        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • Space+K Finesse • J Trivela • F Pass • E Tackle • L-Click 🌈 • 1 Chop</div>' +
+        '<div><strong style="color:#ffffff;">Player 2 (Real Madrid):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • ; 🌈 • \' Chop • RShift Switch • RCtrl Sprint</div>';
     }
 
     // Rebind dynamically rebuilt format pills
@@ -247,8 +247,8 @@
         '<kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Dive Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Fend/Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint';
     } else {
       el.p1KeysHint.innerHTML =
-        '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Shoot &nbsp;•&nbsp; <kbd>L-Click</kbd> 🌈 &nbsp;•&nbsp; <kbd>1</kbd> Chop<br />' +
-        '<kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint';
+        '<kbd>WASD</kbd> Move • <kbd>Space</kbd> Shoot • <kbd>Space+K</kbd> Finesse • <kbd>J</kbd> Trivela<br />' +
+        '<kbd>F</kbd> Pass • <kbd>E</kbd> Tackle • <kbd>L-Click</kbd> 🌈 • <kbd>1</kbd> Chop • <kbd>Q</kbd> Switch';
     }
 
     // Switch 3D stadium pitch, goals, and ball immediately!
@@ -777,6 +777,8 @@
         ? (keysDown.has('KeyE') || keysDown.has('Slash') || (gp && gp.pass))
         : false;
       const chopNow = !isRugby && (keysDown.has('Digit1') || keysDown.has('Quote'));
+      const finNow = !isRugby && keysDown.has('KeyK');
+      const trivNow = !isRugby && keysDown.has('KeyJ');
       const swNow = keysDown.has('KeyQ') || keysDown.has('ShiftRight') || (gp && gp.sw);
       const sprintNow = keysDown.has('ShiftLeft') || keysDown.has('ControlRight') || (gp && gp.sprint);
 
@@ -789,6 +791,10 @@
         tacklePressed: isRugby ? (!prevActions.p2Tackle && tackleNow) : undefined,
         rainbowPressed: !isRugby && pendingLeftClick,
         chopPressed: !prevActions.p2Chop && chopNow,
+        finesseHeld: finNow,
+        finessePressed: !prevActions.p2Finesse && finNow,
+        trivelaHeld: trivNow,
+        trivelaPressed: !prevActions.p2Trivela && trivNow,
         switchPressed: !prevActions.p2Switch && swNow
       };
       pendingLeftClick = false;
@@ -796,6 +802,8 @@
       prevActions.p2Pass = passNow;
       prevActions.p2Tackle = tackleNow;
       prevActions.p2Chop = chopNow;
+      prevActions.p2Finesse = finNow;
+      prevActions.p2Trivela = trivNow;
       prevActions.p2Switch = swNow;
       return [emptyInput(), inp];
     }
@@ -818,6 +826,8 @@
       ? (keysDown.has('KeyE') || (gp1 && gp1.pass))
       : false;
     const p1ChopNow = !isRugby && keysDown.has('Digit1');
+    const p1FinNow = !isRugby && keysDown.has('KeyK');
+    const p1TrivNow = !isRugby && keysDown.has('KeyJ');
     const p1SwNow = keysDown.has('KeyQ') || (gp1 && gp1.sw);
     const p1Sprint = keysDown.has('ShiftLeft') || (gp1 && gp1.sprint);
 
@@ -830,6 +840,10 @@
       tacklePressed: isRugby ? (!prevActions.p1Tackle && p1TackleNow) : undefined,
       rainbowPressed: !isRugby && pendingLeftClick,
       chopPressed: !prevActions.p1Chop && p1ChopNow,
+      finesseHeld: p1FinNow,
+      finessePressed: !prevActions.p1Finesse && p1FinNow,
+      trivelaHeld: p1TrivNow,
+      trivelaPressed: !prevActions.p1Trivela && p1TrivNow,
       switchPressed: !prevActions.p1Switch && p1SwNow
     };
     pendingLeftClick = false;
@@ -837,6 +851,8 @@
     prevActions.p1Pass = p1PassNow;
     prevActions.p1Tackle = p1TackleNow;
     prevActions.p1Chop = p1ChopNow;
+    prevActions.p1Finesse = p1FinNow;
+    prevActions.p1Trivela = p1TrivNow;
     prevActions.p1Switch = p1SwNow;
 
     if (onlineRole === 'host' && !matchState.redIsBot) {
@@ -846,6 +862,8 @@
       remoteP2Input.tacklePressed = false;
       remoteP2Input.rainbowPressed = false;
       remoteP2Input.chopPressed = false;
+      remoteP2Input.finessePressed = false;
+      remoteP2Input.trivelaPressed = false;
       remoteP2Input.switchPressed = false;
       return [inp1, r];
     }
@@ -901,6 +919,14 @@
     } else if (name === 'chop') {
       window.GameAudio.playRonaldoChop();
       window.GameRenderer.spawnChopBurst(payload.x, payload.y, payload.z);
+    } else if (name === 'finesse') {
+      window.GameAudio.playCurveShot(false);
+      window.GameRenderer.spawnKickBurst(payload.x, payload.y, payload.z, 0.85);
+      showToast('✨ FINESSE SHOT!', 1100);
+    } else if (name === 'trivela') {
+      window.GameAudio.playCurveShot(true);
+      window.GameRenderer.spawnKickBurst(payload.x, payload.y, payload.z, 1.0);
+      showToast('🌀 TRIVELA!', 1100);
     } else if (name === 'tackle') {
       window.GameAudio.playTackle();
       window.GameRenderer.spawnTackleDust(payload.x, payload.z);
@@ -1287,7 +1313,7 @@
 
         if (onlineRole === 'client') {
           netSendAccum += dt;
-          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].rainbowPressed || inputs[1].chopPressed || inputs[1].switchPressed) {
+          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].rainbowPressed || inputs[1].chopPressed || inputs[1].finessePressed || inputs[1].trivelaPressed || inputs[1].switchPressed) {
             netSendAccum = 0;
             window.GameNetwork.sendInput(inputs[1]);
           }

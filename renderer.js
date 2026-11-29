@@ -1525,7 +1525,7 @@ window.GameRenderer = (function () {
     ballShadow.scale.set(isRugby ? heightFactor * 1.25 : heightFactor, heightFactor, 1);
     ballShadow.material.opacity = 0.42 * heightFactor;
 
-    // Rainbow Flick vibrant multi-color arc trail + Power shot glowing trail
+    // Rainbow Flick, Finesse (Gold), Trivela (Cyan/Violet), and Power Shot trails
     const totalSpd = Math.hypot(b.vx, b.vy, b.vz);
     if (!isRugby && b.rainbowTrail > 0 && state.phase === 'playing') {
       trailTimer += dt;
@@ -1543,6 +1543,27 @@ window.GameRenderer = (function () {
           0.26,
           0.42,
           0.5
+        );
+      }
+    } else if (!isRugby && b.curveTrail > 0 && state.phase === 'playing') {
+      trailTimer += dt;
+      if (trailTimer > 0.016) {
+        trailTimer = 0;
+        const isTriv = b.curveType === 'trivela';
+        const cCol = isTriv
+          ? (Math.floor(timeSec * 20) % 2 === 0 ? 0x38bdf8 : 0xa855f7)
+          : (Math.floor(timeSec * 20) % 2 === 0 ? 0xfacc15 : 0xfef08a);
+        spawnParticle(
+          b.x + (Math.random() - 0.5) * 0.14,
+          b.y + (Math.random() - 0.5) * 0.14,
+          b.z + (Math.random() - 0.5) * 0.14,
+          -b.vx * 0.04,
+          0.2,
+          -b.vz * 0.04,
+          cCol,
+          isTriv ? 0.25 : 0.22,
+          0.36,
+          0
         );
       }
     } else if (totalSpd > 26 && state.phase === 'playing') {

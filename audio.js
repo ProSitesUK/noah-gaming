@@ -310,6 +310,30 @@ window.GameAudio = (function () {
     osc.stop(now + 0.13);
   }
 
+  function playCurveShot(isTrivela) {
+    if (muted) return;
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime;
+    playKick(isTrivela ? 0.95 : 0.72);
+    // Crisp curling whip swoosh
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = isTrivela ? 'sawtooth' : 'sine';
+    osc.frequency.setValueAtTime(isTrivela ? 420 : 640, now);
+    osc.frequency.exponentialRampToValueAtTime(isTrivela ? 980 : 1220, now + 0.16);
+    const filt = c.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = isTrivela ? 900 : 1400;
+    gain.gain.setValueAtTime(0.09, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.18);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(c.destination);
+    osc.start(now);
+    osc.stop(now + 0.19);
+  }
+
   return {
     ensureContext,
     setMuted,
@@ -322,6 +346,7 @@ window.GameAudio = (function () {
     playGoalRoar,
     playBeep,
     playRainbowFlick,
-    playRonaldoChop
+    playRonaldoChop,
+    playCurveShot
   };
 })();

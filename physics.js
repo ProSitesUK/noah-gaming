@@ -49,7 +49,9 @@ window.GamePhysics = (function () {
         ownerId: -1,
         passTargetId: -1,
         passTimer: 0,
-        rainbowTrail: 0
+        rainbowTrail: 0,
+        curveTrail: 0,
+        curveType: '' // '' | 'finesse' | 'trivela'
       },
       players: [],
       referee: {
@@ -409,55 +411,98 @@ window.GamePhysics = (function () {
     return best;
   }
 
-  function executeShot(state, p, power, emitEvent) {
+  function executeShot(state, p, power, emitEvent, shotStyle) {
     const b = state.ball;
     const dist = Math.hypot(b.x - p.x, b.z - p.z);
     if (dist > 2.45 || b.y > 2.6) return false;
 
+    const style = shotStyle === 'finesse' || shotStyle === 'trivela' ? shotStyle : 'normal';
+    const attackDir = p.team === 0 ? 1 : -1;
     const goalX = p.team === 0 ? PITCH_HALF_X : -PITCH_HALF_X;
     let dirX = Math.cos(p.facing);
     let dirZ = Math.sin(p.facing);
 
-    // Subtle smart aim assist when player is facing roughly toward opponent goal
-    const toGoalX = goalX - b.x;
-    const toGoalZ = clamp(p.z * 0.35 + Math.sin(p.facing) * 3.5, -GOAL_HALF_Z + 0.9, GOAL_HALF_Z - 0.9) - b.z;
-    const toGoalLen = Math.hypot(toGoalX, toGoalZ) || 1;
-    const gnx = toGoalX / toGoalLen;
-    const gnz = toGoalZ / toGoalLen;
-    const dotGoal = dirX * gnx + dirZ * gnz;
+    const pwr = clamp(power, 0.25, 1.0);
+    let speed = 17.5 + pwr * 21.0;
+    let loft = 2.4 + pwr * 8.2;
+    let spinY = (dirX * p.vz - dirZ * p.vx) * 0.12;
 
-    if (dotGoal > 0.42) {
-      const assist = 0.34;
+    if (style === 'finesse' || style === 'trivela') {
+      // Far corner relative to player's wing
+      const farSide = p.z >= 0 ? -1 : 1;
+      // Finesse bends INWARD toward far corner; Trivela whips violently in the OPPOSITE outside-boot curve!
+      const curveSign = style === 'finesse' ? farSide : -farSide;
+      const targetCornerZ = (style === 'finesse' ? farSide : -farSide * 0.72) * (GOAL_HALF_Z - 1.05);
+      // Aim initially wide of the corner so the Magnus banana curl bends straight into the top corner!
+      const preCurveOffset = -curveSign * (style === 'trivela' ? 5.8 : 4.6);
+      const aimX = goalX - b.x;
+      const aimZ = (targetCornerZ + preCurveOffset) - b.z;
+      const aimLen = Math.hypot(aimX, aimZ) || 1;
+      const gnx = aimX / aimLen;
+      const gnz = aimZ / aimLen;
+
+      // Strong curve-shot aim assist toward the bending lane
+      const assist = (dirX * attackDir > 0.15) ? 0.78 : 0.25;
       dirX = dirX * (1 - assist) + gnx * assist;
       dirZ = dirZ * (1 - assist) + gnz * assist;
       const len = Math.hypot(dirX, dirZ) || 1;
       dirX /= len;
       dirZ /= len;
+
+      if (style === 'finesse') {
+        speed = 21.5 + pwr * 12.5; // Silky placed speed for maximum curve time
+        loft = 4.6 + pwr * 5.2;
+        spinY = curveSign * attackDir * 5.8;
+      } else {
+        speed = 25.0 + pwr * 14.5; // Whipped outside-of-the-boot trivela rocket!
+        loft = 4.2 + pwr * 5.8;
+        spinY = curveSign * attackDir * 7.4;
+      }
+      b.curveTrail = 1.05;
+      b.curveType = style;
+      state.stats.shots[p.team]++;
+    } else {
+      // Subtle smart aim assist for normal shots
+      const toGoalX = goalX - b.x;
+      const toGoalZ = clamp(p.z * 0.35 + Math.sin(p.facing) * 3.5, -GOAL_HALF_Z + 0.9, GOAL_HALF_Z - 0.9) - b.z;
+      const toGoalLen = Math.hypot(toGoalX, toGoalZ) || 1;
+      const gnx = toGoalX / toGoalLen;
+      const gnz = toGoalZ / toGoalLen;
+      const dotGoal = dirX * gnx + dirZ * gnz;
+
+      if (dotGoal > 0.42) {
+        const assist = 0.34;
+        dirX = dirX * (1 - assist) + gnx * assist;
+        dirZ = dirZ * (1 - assist) + gnz * assist;
+        const len = Math.hypot(dirX, dirZ) || 1;
+        dirX /= len;
+        dirZ /= len;
+      }
+      if (dotGoal > 0.35 && ((p.team === 0 && b.x > -8) || (p.team === 1 && b.x < 8))) {
+        state.stats.shots[p.team]++;
+      }
+      b.curveTrail = 0;
+      b.curveType = '';
     }
 
-    const pwr = clamp(power, 0.25, 1.0);
-    const speed = 17.5 + pwr * 21.0;
-    const loft = 2.4 + pwr * 8.2;
-
-    b.vx = dirX * speed + p.vx * 0.22;
-    b.vz = dirZ * speed + p.vz * 0.22;
+    b.vx = dirX * speed + p.vx * 0.18;
+    b.vz = dirZ * speed + p.vz * 0.18;
     b.vy = loft;
-    b.spinY = (dirX * p.vz - dirZ * p.vx) * 0.12;
+    b.spinY = spinY;
     b.ownerId = -1;
     b.passTargetId = -1;
     b.passTimer = 0;
 
     p.kickCooldown = 0.28;
-    p.kickAnim = 0.22;
+    p.kickAnim = 0.24;
     state.lastTouchTeam = p.team;
     state.lastTouchPlayerId = p.id;
 
-    // Count as shot if heading into opponent half toward goal
-    if (dotGoal > 0.35 && ((p.team === 0 && b.x > -8) || (p.team === 1 && b.x < 8))) {
-      state.stats.shots[p.team]++;
+    if (style === 'finesse' || style === 'trivela') {
+      emitEvent(style, { x: b.x, y: b.y, z: b.z, power: pwr });
+    } else {
+      emitEvent('kick', { x: b.x, y: b.y, z: b.z, power: pwr });
     }
-
-    emitEvent('kick', { x: b.x, y: b.y, z: b.z, power: pwr });
     return true;
   }
 
@@ -693,14 +738,29 @@ window.GamePhysics = (function () {
         kicker.z = clamp(fk.z - Math.sin(kicker.facing) * 1.45, -(PITCH_HALF_Z - 1.5), PITCH_HALF_Z - 1.5);
       }
 
-      if (inp.shootHeld) {
+      if (inp.trivelaPressed) {
+        const pwr = Math.max(0.76, kicker.charge);
+        kicker.charging = false;
+        kicker.charge = 0;
+        executeShot(state, kicker, pwr, emitEvent, 'trivela');
+        fk.active = false;
+        state.phase = 'playing';
+      } else if (inp.finessePressed && (inp.shootHeld || kicker.charging)) {
+        const pwr = Math.max(0.64, kicker.charge);
+        kicker.charging = false;
+        kicker.charge = 0;
+        executeShot(state, kicker, pwr, emitEvent, 'finesse');
+        fk.active = false;
+        state.phase = 'playing';
+      } else if (inp.shootHeld) {
         kicker.charging = true;
         kicker.charge = Math.min(1, kicker.charge + stepDt * 1.55);
       } else if (inp.shootReleased || (kicker.charging && !inp.shootHeld) || fk.autoTimer <= 0) {
         const pwr = Math.max(0.45, kicker.charge);
         kicker.charging = false;
         kicker.charge = 0;
-        executeShot(state, kicker, pwr, emitEvent);
+        const style = inp.finesseHeld ? 'finesse' : (inp.trivelaHeld ? 'trivela' : 'normal');
+        executeShot(state, kicker, pwr, emitEvent, style);
         fk.active = false;
         state.phase = 'playing';
       } else if (inp.passPressed) {
@@ -767,6 +827,7 @@ window.GamePhysics = (function () {
 
     // Update each player (Human or AI)
     state.ball.rainbowTrail = Math.max(0, (state.ball.rainbowTrail || 0) - stepDt);
+    state.ball.curveTrail = Math.max(0, (state.ball.curveTrail || 0) - stepDt);
     state.players.forEach((p) => {
       p.kickCooldown = Math.max(0, p.kickCooldown - stepDt);
       p.kickAnim = Math.max(0, p.kickAnim - stepDt);
@@ -886,17 +947,28 @@ window.GamePhysics = (function () {
       p.facing += diff * Math.min(1, dt * 16);
     }
 
-    // Shot Charging
-    if (cmd.shootHeld) {
+    // Free Kick Finesse / Trivela support + Normal Shot
+    if (cmd.trivelaPressed) {
+      const pwr = Math.max(0.74, p.charge);
+      p.charging = false;
+      p.charge = 0;
+      executeShot(state, p, pwr, emitEvent, 'trivela');
+    } else if (cmd.finessePressed && (cmd.shootHeld || p.charging)) {
+      const pwr = Math.max(0.60, p.charge);
+      p.charging = false;
+      p.charge = 0;
+      executeShot(state, p, pwr, emitEvent, 'finesse');
+    } else if (cmd.shootHeld) {
       p.charging = true;
       p.charge = Math.min(1, p.charge + dt * 1.65);
     } else if (cmd.shootReleased || (p.charging && !cmd.shootHeld)) {
       const pwr = Math.max(0.28, p.charge);
       p.charging = false;
       p.charge = 0;
-      executeShot(state, p, pwr, emitEvent);
+      const style = cmd.finesseHeld ? 'finesse' : (cmd.trivelaHeld ? 'trivela' : 'normal');
+      executeShot(state, p, pwr, emitEvent, style);
     } else if (cmd.aiShootPower && cmd.aiShootPower > 0) {
-      executeShot(state, p, cmd.aiShootPower, emitEvent);
+      executeShot(state, p, cmd.aiShootPower, emitEvent, 'normal');
     }
 
     // Rainbow Flick (Left Click) & Ronaldo Chop (Key 1)
@@ -1130,14 +1202,15 @@ window.GamePhysics = (function () {
     // Gravity
     b.vy -= GRAVITY * dt;
 
-    // Subtle Magnus curve from spin
+    // Magnus banana curve from Finesse / Trivela spin!
     if (Math.abs(b.spinY) > 0.01) {
       const spd = Math.hypot(b.vx, b.vz);
       if (spd > 4) {
-        b.vx += -b.vz * b.spinY * dt * 0.22;
-        b.vz += b.vx * b.spinY * dt * 0.22;
+        const factor = b.curveTrail > 0 ? 0.30 : 0.22;
+        b.vx += -b.vz * b.spinY * dt * factor;
+        b.vz += b.vx * b.spinY * dt * factor;
       }
-      b.spinY *= Math.pow(0.45, dt);
+      b.spinY *= Math.pow(b.curveTrail > 0 ? 0.68 : 0.45, dt);
     }
 
     // Air drag & ground rolling friction
