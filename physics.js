@@ -492,6 +492,7 @@ window.GamePhysics = (function () {
     b.ownerId = -1;
     b.passTargetId = -1;
     b.passTimer = 0;
+    b.gkRollDone = false;
 
     p.kickCooldown = 0.28;
     p.kickAnim = 0.24;
@@ -598,6 +599,7 @@ window.GamePhysics = (function () {
     b.ownerId = -1;
     b.passTargetId = -1;
     b.passTimer = 0;
+    b.gkRollDone = false;
     b.rainbowTrail = 0.85;
 
     state.lastTouchTeam = p.team;
@@ -667,6 +669,7 @@ window.GamePhysics = (function () {
     b.ownerId = -1;
     b.passTargetId = -1;
     b.passTimer = 0;
+    b.gkRollDone = false;
 
     state.lastTouchTeam = p.team;
     state.lastTouchPlayerId = p.id;
@@ -1099,14 +1102,26 @@ window.GamePhysics = (function () {
 
       if (dist < reach && b.y < maxH) {
         if (p.role === 'gk') {
-          // Goalkeeper parry / clear!
+          // Goalkeeper save check: exact 50/50 chance per incoming shot!
           const ballSpd = Math.hypot(b.vx, b.vz);
           const clearDir = p.team === 0 ? 1 : -1;
           const isIncomingShot = (p.team === 0 && b.vx < -6) || (p.team === 1 && b.vx > 6);
           if (isIncomingShot) {
+            if (!b.gkRollDone) {
+              b.gkRollDone = true;
+              if (Math.random() >= 0.5) {
+                // Shot beats the goalkeeper (50% chance) — dramatic dive just past the fingertips!
+                p.kickCooldown = 0.55;
+                if (p.diveTimer <= 0) {
+                  p.diveTimer = 0.45;
+                  p.diveDir = (b.z >= p.z ? 1 : -1);
+                }
+                continue;
+              }
+            }
             state.stats.saves[p.team]++;
           }
-          // Clear toward midfield / wing
+          // Keeper makes the save & parries/clears toward midfield / wing!
           const clearZ = (b.z >= 0 ? 1 : -1) * (4 + Math.random() * 6);
           const clearSpd = Math.max(17, Math.min(24, ballSpd * 0.6 + 13));
           const len = Math.hypot(clearDir * 16, clearZ);
@@ -1114,6 +1129,7 @@ window.GamePhysics = (function () {
           b.vz = (clearZ / len) * clearSpd;
           b.vy = 5.5 + Math.random() * 2.5;
           b.ownerId = -1;
+          b.gkRollDone = false;
           p.kickCooldown = 0.4;
           p.kickAnim = 0.2;
           state.lastTouchTeam = p.team;
@@ -1149,6 +1165,7 @@ window.GamePhysics = (function () {
       b.ownerId = p.id;
       b.passTargetId = -1;
       b.passTimer = 0;
+      b.gkRollDone = false;
       state.lastTouchTeam = p.team;
       state.lastTouchPlayerId = p.id;
 
