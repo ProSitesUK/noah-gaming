@@ -772,7 +772,117 @@ body.sport-rugby .stat-red { color: #4ade80; }
 
 .online-status.ok { color: #4ade80; font-weight: 700; }
 
-/* Waiting Room Lobby Box (2v2 / 3v3 / 1v1) */
+/* Dedicated Full-Screen Waiting Room Lobby */
+.lobby-screen-card {
+  max-width: 600px;
+}
+
+.lobby-screen-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.lobby-screen-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  margin-top: 6px;
+  background: linear-gradient(90deg, #f87171, #ffffff 55%, #38bdf8);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+.lobby-count-badge.big {
+  font-size: 14px;
+  padding: 7px 14px;
+}
+
+.lobby-code-banner {
+  background: rgba(2, 6, 23, 0.78);
+  border: 1px solid rgba(56, 189, 248, 0.42);
+  border-radius: 14px;
+  padding: 16px 18px;
+  text-align: center;
+  margin-bottom: 16px;
+}
+
+.lobby-code-label {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  color: #94a3b8;
+  margin-bottom: 8px;
+}
+
+.lobby-code-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.lobby-code-big {
+  display: inline-block;
+  padding: 8px 22px;
+  border-radius: 12px;
+  background: rgba(29, 78, 216, 0.34);
+  border: 2px dashed var(--blue);
+  font-size: 32px;
+  font-weight: 900;
+  letter-spacing: 0.22em;
+  color: #7dd3fc;
+  user-select: text;
+}
+
+.lobby-copy-btn {
+  padding: 10px 14px;
+  font-size: 12.5px;
+}
+
+.lobby-status-line {
+  font-size: 13px;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-bottom: 10px;
+}
+
+.lobby-status-line.ready {
+  color: #4ade80;
+}
+
+.lobby-progress-track {
+  width: 100%;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.lobby-progress-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #22c55e);
+  transition: width 0.25s ease;
+}
+
+.lobby-teams.big {
+  gap: 14px;
+  margin-bottom: 18px;
+}
+
+.lobby-teams.big .lobby-col {
+  padding: 12px 14px;
+}
+
+.lobby-teams.big .lobby-slot {
+  padding: 9px 11px;
+  font-size: 13.5px;
+}
+
 .lobby-box {
   margin-top: 12px;
   padding: 12px 14px;

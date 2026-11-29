@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRIKER 3D — Football &amp; Rugby League</title>
-  <link rel="stylesheet" href="style.css?v=18" />
+  <link rel="stylesheet" href="style.css?v=20" />
   <!-- Three.js (r128) with fallback CDN -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
           onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';"></script>
@@ -184,7 +184,6 @@
           <button id="btn-host-room" class="btn-secondary" style="background:#dc2626;border-color:#f87171;">
             Host as Barcelona
           </button>
-          <span id="host-code-display" class="room-badge hidden">-----</span>
           <span style="color:#64748b;font-size:12px;">OR</span>
           <input id="join-code-input" class="online-input" maxlength="8" placeholder="ROOM CODE" />
           <button id="btn-join-room" class="btn-secondary" style="background:#e2e8f0;border-color:#ffffff;color:#0f172a;">
@@ -192,33 +191,7 @@
           </button>
         </div>
         <div id="online-status" class="online-status">
-          Pick your Team Size below (1v1, 2v2, 3v3), then click <strong>Host</strong> or enter a Room Code to join the waiting lobby.
-        </div>
-
-        <!-- Live Waiting Room Lobby (for 1v1, 2v2, 3v3 Online) -->
-        <div id="lobby-box" class="lobby-box hidden">
-          <div class="lobby-head">
-            <div class="lobby-head-left">
-              <span class="lobby-room-tag">CODE <strong id="lobby-code-text">-----</strong></span>
-              <span id="lobby-format-tag" class="lobby-format-tag">2v2 FOOTBALL</span>
-            </div>
-            <span id="lobby-count-badge" class="lobby-count-badge">Waiting: 1 / 4</span>
-          </div>
-          <div class="lobby-teams">
-            <div class="lobby-col">
-              <div id="lobby-team0-title" class="lobby-col-title team0">BARCELONA</div>
-              <div id="lobby-team0-list" class="lobby-slot-list"></div>
-            </div>
-            <div class="lobby-col">
-              <div id="lobby-team1-title" class="lobby-col-title team1">REAL MADRID</div>
-              <div id="lobby-team1-list" class="lobby-slot-list"></div>
-            </div>
-          </div>
-          <div class="lobby-actions">
-            <button id="btn-start-with-bots" class="btn-primary lobby-bots-btn hidden">🤖 START WITH BOTS</button>
-            <div id="lobby-guest-wait" class="lobby-guest-wait hidden">⏳ Waiting for everyone to join (or Host to Start with Bots)...</div>
-            <button id="btn-leave-lobby" class="btn-secondary lobby-leave-btn">Leave</button>
-          </div>
+          Click <strong>Host as Barcelona</strong> to open a 4-player lobby (2v2), or enter a friend's Room Code to join!
         </div>
       </div>
 
@@ -269,6 +242,50 @@
         <div>
           <strong style="color:#fb7185;">Player 2 (Red):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • RShift Switch • RCtrl Sprint
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Online Waiting Room Lobby Screen -->
+  <div id="lobby-screen" class="overlay-screen hidden">
+    <div class="menu-card lobby-screen-card">
+      <div class="lobby-screen-top">
+        <div>
+          <div id="lobby-format-tag" class="lobby-format-tag">2v2 FOOTBALL LOBBY</div>
+          <h2 class="lobby-screen-title">WAITING FOR PLAYERS</h2>
+        </div>
+        <span id="lobby-count-badge" class="lobby-count-badge big">1 / 4 JOINED</span>
+      </div>
+
+      <div class="lobby-code-banner">
+        <div class="lobby-code-label">SHARE THIS ROOM CODE WITH YOUR FRIENDS</div>
+        <div class="lobby-code-row">
+          <span id="lobby-code-text" class="lobby-code-big">-----</span>
+          <button id="btn-copy-code" class="btn-secondary lobby-copy-btn">📋 Copy Code</button>
+        </div>
+        <div id="lobby-status-line" class="lobby-status-line">
+          Waiting for all 4 players to join — match loads automatically when full!
+        </div>
+        <div class="lobby-progress-track">
+          <div id="lobby-progress-fill" class="lobby-progress-fill" style="width:25%;"></div>
+        </div>
+      </div>
+
+      <div class="lobby-teams big">
+        <div class="lobby-col">
+          <div id="lobby-team0-title" class="lobby-col-title team0">BARCELONA</div>
+          <div id="lobby-team0-list" class="lobby-slot-list"></div>
+        </div>
+        <div class="lobby-col">
+          <div id="lobby-team1-title" class="lobby-col-title team1">REAL MADRID</div>
+          <div id="lobby-team1-list" class="lobby-slot-list"></div>
+        </div>
+      </div>
+
+      <div class="lobby-actions">
+        <button id="btn-start-with-bots" class="btn-primary lobby-bots-btn hidden">🤖 START WITH BOTS</button>
+        <div id="lobby-guest-wait" class="lobby-guest-wait hidden">⏳ Waiting for all players to join (or Host to Start with Bots)...</div>
+        <button id="btn-leave-lobby" class="btn-secondary lobby-leave-btn">← Leave Lobby</button>
       </div>
     </div>
   </div>
@@ -343,6 +360,6 @@
   <script src="rugby_ai.js?v=18"></script>
   <script src="rugby_physics.js?v=18"></script>
   <script src="network.js?v=18"></script>
-  <script src="game.js?v=19"></script>
+  <script src="game.js?v=20"></script>
 </body>
 </html>

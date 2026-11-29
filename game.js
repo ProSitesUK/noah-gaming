@@ -59,12 +59,14 @@
     gameoverScreen: document.getElementById('gameover-screen'),
     onlinePanel: document.getElementById('online-panel'),
     onlineStatus: document.getElementById('online-status'),
-    hostCodeDisplay: document.getElementById('host-code-display'),
     joinCodeInput: document.getElementById('join-code-input'),
-    lobbyBox: document.getElementById('lobby-box'),
+    lobbyScreen: document.getElementById('lobby-screen'),
     lobbyCodeText: document.getElementById('lobby-code-text'),
     lobbyFormatTag: document.getElementById('lobby-format-tag'),
     lobbyCountBadge: document.getElementById('lobby-count-badge'),
+    lobbyStatusLine: document.getElementById('lobby-status-line'),
+    lobbyProgressFill: document.getElementById('lobby-progress-fill'),
+    btnCopyCode: document.getElementById('btn-copy-code'),
     lobbyTeam0Title: document.getElementById('lobby-team0-title'),
     lobbyTeam1Title: document.getElementById('lobby-team1-title'),
     lobbyTeam0List: document.getElementById('lobby-team0-list'),
@@ -220,7 +222,7 @@
       if (el.modeDescBot) el.modeDescBot.textContent = 'You control New Zealand (Black). Smart Bot commands Australia (Green).';
       if (el.modeDescLocal) el.modeDescLocal.textContent = 'Player 1 (New Zealand) vs Player 2 (Australia) on one PC or gamepads.';
       if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code. New Zealand vs Australia — wait for everyone or Start with Bots!';
-      el.btnHost.textContent = 'Host Room (NZ)';
+      el.btnHost.textContent = 'Host as New Zealand';
       el.btnHost.style.background = '#111827'; el.btnHost.style.borderColor = '#e2e8f0'; el.btnHost.style.color = '#ffffff';
       el.btnJoin.textContent = 'Join Room';
       el.btnJoin.style.background = '#15803d'; el.btnJoin.style.borderColor = '#4ade80'; el.btnJoin.style.color = '#ffffff';
@@ -239,7 +241,7 @@
       if (el.modeDescBot) el.modeDescBot.textContent = 'You control Barcelona (Red). Smart Bot commands Real Madrid (White).';
       if (el.modeDescLocal) el.modeDescLocal.textContent = 'Player 1 (Barcelona) vs Player 2 (Real Madrid) on one PC or gamepads.';
       if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code (1v1 / 2v2 / 3v3). Wait for everyone or Start with Bots!';
-      el.btnHost.textContent = 'Host Room (Barça)';
+      el.btnHost.textContent = 'Host as Barcelona';
       el.btnHost.style.background = '#dc2626'; el.btnHost.style.borderColor = '#f87171'; el.btnHost.style.color = '#ffffff';
       el.btnJoin.textContent = 'Join Room';
       el.btnJoin.style.background = '#e2e8f0'; el.btnJoin.style.borderColor = '#ffffff'; el.btnJoin.style.color = '#0f172a';
@@ -304,12 +306,15 @@
 
   function renderLobbyUI(lobby) {
     currentLobby = lobby && lobby.room ? lobby : null;
-    if (!el.lobbyBox) return;
+    if (!el.lobbyScreen) return;
 
-    if (!currentLobby || onlineRole === 'none') {
-      el.lobbyBox.classList.add('hidden');
+    if (!currentLobby || onlineRole === 'none' || currentLobby.started) {
+      el.lobbyScreen.classList.add('hidden');
       if (el.btnStartWithBots) el.btnStartWithBots.classList.add('hidden');
       if (el.lobbyGuestWait) el.lobbyGuestWait.classList.add('hidden');
+      if (appMode === 'menu' && el.menuScreen) {
+        el.menuScreen.classList.remove('hidden');
+      }
       updateKickoffButtonText();
       return;
     }
@@ -322,16 +327,31 @@
     const slotMap = {};
     slots.forEach((s) => { slotMap[s.slot] = s; });
 
-    el.lobbyBox.classList.remove('hidden');
+    // Take player straight into the dedicated Waiting Room Lobby screen!
+    if (el.menuScreen) el.menuScreen.classList.add('hidden');
+    el.lobbyScreen.classList.remove('hidden');
+
     if (el.lobbyCodeText) el.lobbyCodeText.textContent = currentLobby.room;
     if (el.lobbyFormatTag) {
       el.lobbyFormatTag.textContent = currentLobby.format + 'v' + currentLobby.format + ' ' +
-        (currentLobby.sport === 'rugby' ? 'RUGBY' : 'FOOTBALL');
+        (currentLobby.sport === 'rugby' ? 'RUGBY LEAGUE LOBBY' : 'FOOTBALL LOBBY');
     }
+    const isFull = slots.length >= maxPlayers;
     if (el.lobbyCountBadge) {
-      el.lobbyCountBadge.textContent = slots.length >= maxPlayers
-        ? ('FULL: ' + slots.length + ' / ' + maxPlayers)
-        : ('Waiting: ' + slots.length + ' / ' + maxPlayers);
+      el.lobbyCountBadge.textContent = isFull
+        ? (slots.length + ' / ' + maxPlayers + ' READY!')
+        : (slots.length + ' / ' + maxPlayers + ' JOINED');
+    }
+    if (el.lobbyStatusLine) {
+      const remaining = Math.max(0, maxPlayers - slots.length);
+      el.lobbyStatusLine.textContent = isFull
+        ? '🔥 All ' + maxPlayers + ' players joined — loading match now!'
+        : 'Waiting for ' + remaining + ' more player' + (remaining === 1 ? '' : 's') + ' (' + slots.length + '/' + maxPlayers + ') — match loads automatically when full!';
+      el.lobbyStatusLine.classList.toggle('ready', isFull);
+    }
+    if (el.lobbyProgressFill) {
+      const pct = Math.min(100, Math.round((slots.length / maxPlayers) * 100));
+      el.lobbyProgressFill.style.width = pct + '%';
     }
     if (el.lobbyTeam0Title) el.lobbyTeam0Title.textContent = tm.t0Name;
     if (el.lobbyTeam1Title) el.lobbyTeam1Title.textContent = tm.t1Name;
@@ -352,7 +372,7 @@
             (tags.length ? '<span class="lobby-slot-tag">' + tags.join(' • ') + '</span>' : '') +
             '</div>';
         } else {
-          html += '<div class="lobby-slot empty"><span>⏳ Waiting...</span><span style="font-size:10px;opacity:0.75;">or Bot</span></div>';
+          html += '<div class="lobby-slot empty"><span>⏳ Waiting for player...</span><span style="font-size:10px;opacity:0.75;">Slot ' + (slotIdx + 1) + '</span></div>';
         }
       }
       return html;
@@ -364,7 +384,10 @@
     const isHostWaiting = onlineRole === 'host' && !currentLobby.started;
     const isGuestWaiting = onlineRole === 'client' && !currentLobby.started;
     if (el.btnStartWithBots) el.btnStartWithBots.classList.toggle('hidden', !isHostWaiting);
-    if (el.lobbyGuestWait) el.lobbyGuestWait.classList.toggle('hidden', !isGuestWaiting);
+    if (el.lobbyGuestWait) {
+      el.lobbyGuestWait.textContent = '⏳ Waiting for all ' + maxPlayers + ' players to join (or Host to Start with Bots)...';
+      el.lobbyGuestWait.classList.toggle('hidden', !isGuestWaiting);
+    }
     updateKickoffButtonText();
   }
 
@@ -373,9 +396,8 @@
     onlineRole = 'none';
     currentLobby = null;
     remoteInputsBySlot = {};
-    if (el.hostCodeDisplay) el.hostCodeDisplay.classList.add('hidden');
     if (el.onlineStatus) {
-      el.onlineStatus.textContent = 'Pick your Team Size below (1v1, 2v2, 3v3), then click Host or enter a Room Code to join the waiting lobby.';
+      el.onlineStatus.textContent = 'Click Host as Barcelona to open a 4-player lobby (2v2), or enter a friend\'s Room Code to join!';
       el.onlineStatus.className = 'online-status';
     }
     renderLobbyUI(null);
@@ -425,7 +447,6 @@
         if (onlineRole === 'host' && currentLobby && !currentLobby.started && (currentLobby.slots || []).length <= 1) {
           const maxPlayers = Math.min(6, val * 2);
           const newCode = window.GameNetwork.hostRoom({ sport: setup.sport, format: val, maxPlayers });
-          if (el.hostCodeDisplay) el.hostCodeDisplay.textContent = newCode;
           if (el.joinCodeInput) el.joinCodeInput.value = newCode;
         }
       });
@@ -585,20 +606,23 @@
       }
     });
 
-    // Online Host / Join / Start with Bots / Leave
+    // Online Host / Join / Copy Code / Start with Bots / Leave
     el.btnHost.addEventListener('click', () => {
       window.GameAudio.ensureContext();
-      const format = setup.sport === 'rugby' ? setup.rugbyFormat : setup.footballFormat;
+      // For Football Online, default to 2v2 (4-player lobby) unless 3v3 is selected; wait for all 4 before auto-loading!
+      let format = setup.sport === 'rugby' ? setup.rugbyFormat : setup.footballFormat;
+      if (setup.sport === 'football' && format < 2) {
+        format = 2;
+        setup.footballFormat = 2;
+      }
       const maxPlayers = Math.min(6, format * 2);
+      onlineRole = 'host';
       const code = window.GameNetwork.hostRoom({
         sport: setup.sport,
         format,
         maxPlayers
       });
-      onlineRole = 'host';
-      el.hostCodeDisplay.textContent = code;
-      el.hostCodeDisplay.classList.remove('hidden');
-      el.joinCodeInput.value = code;
+      if (el.joinCodeInput) el.joinCodeInput.value = code;
     });
 
     el.btnJoin.addEventListener('click', () => {
@@ -612,6 +636,17 @@
       onlineRole = 'client';
       window.GameNetwork.joinRoom(code);
     });
+
+    if (el.btnCopyCode) {
+      el.btnCopyCode.addEventListener('click', () => {
+        const code = currentLobby && currentLobby.room ? currentLobby.room : '';
+        if (!code) return;
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(code).catch(() => {});
+        }
+        showToast('📋 Room Code ' + code + ' copied!', 2000);
+      });
+    }
 
     if (el.btnStartWithBots) {
       el.btnStartWithBots.addEventListener('click', () => {
@@ -774,6 +809,7 @@
     appMode = 'playing';
     bannerKey = '';
     el.menuScreen.classList.add('hidden');
+    if (el.lobbyScreen) el.lobbyScreen.classList.add('hidden');
     el.pauseScreen.classList.add('hidden');
     el.gameoverScreen.classList.add('hidden');
     el.conversionUI.classList.add('hidden');
