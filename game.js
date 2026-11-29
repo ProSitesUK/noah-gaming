@@ -25,7 +25,8 @@
   let appMode = 'menu'; // 'menu' | 'playing' | 'paused' | 'gameover'
   let matchState = null;
   let onlineRole = 'none'; // 'none' | 'host' | 'client'
-  let remoteP2Input = emptyInput();
+  let remoteInputsBySlot = {}; // { [slot]: inputObj }
+  let currentLobby = null;
   let playerUsername = '';
   let remoteUsername = '';
 
@@ -59,6 +60,17 @@
     onlineStatus: document.getElementById('online-status'),
     hostCodeDisplay: document.getElementById('host-code-display'),
     joinCodeInput: document.getElementById('join-code-input'),
+    lobbyBox: document.getElementById('lobby-box'),
+    lobbyCodeText: document.getElementById('lobby-code-text'),
+    lobbyFormatTag: document.getElementById('lobby-format-tag'),
+    lobbyCountBadge: document.getElementById('lobby-count-badge'),
+    lobbyTeam0Title: document.getElementById('lobby-team0-title'),
+    lobbyTeam1Title: document.getElementById('lobby-team1-title'),
+    lobbyTeam0List: document.getElementById('lobby-team0-list'),
+    lobbyTeam1List: document.getElementById('lobby-team1-list'),
+    btnStartWithBots: document.getElementById('btn-start-with-bots'),
+    lobbyGuestWait: document.getElementById('lobby-guest-wait'),
+    btnLeaveLobby: document.getElementById('btn-leave-lobby'),
     tabFootball: document.getElementById('tab-football'),
     tabRugby: document.getElementById('tab-rugby'),
     menuTitle: document.getElementById('menu-title'),
@@ -206,10 +218,10 @@
       el.optLimitBtn.textContent = 'First to 24';
       if (el.modeDescBot) el.modeDescBot.textContent = 'You control New Zealand (Black). Smart Bot commands Australia (Green).';
       if (el.modeDescLocal) el.modeDescLocal.textContent = 'Player 1 (New Zealand) vs Player 2 (Australia) on one PC or gamepads.';
-      if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code. New Zealand vs Australia over P2P or 2 tabs.';
-      el.btnHost.textContent = 'Host as New Zealand';
+      if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code. New Zealand vs Australia — wait for everyone or Start with Bots!';
+      el.btnHost.textContent = 'Host Room (NZ)';
       el.btnHost.style.background = '#111827'; el.btnHost.style.borderColor = '#e2e8f0'; el.btnHost.style.color = '#ffffff';
-      el.btnJoin.textContent = 'Join as Australia';
+      el.btnJoin.textContent = 'Join Room';
       el.btnJoin.style.background = '#15803d'; el.btnJoin.style.borderColor = '#4ade80'; el.btnJoin.style.color = '#ffffff';
       el.menuControlsStrip.innerHTML =
         '<div><strong style="color:#e2e8f0;">Player 1 (New Zealand):</strong> WASD Run • Space Kick/Grubber • F Pass • E Dive Tackle • Q Fend/Switch • LShift Sprint</div>' +
@@ -225,10 +237,10 @@
       el.optLimitBtn.textContent = 'First to 5';
       if (el.modeDescBot) el.modeDescBot.textContent = 'You control Barcelona (Red). Smart Bot commands Real Madrid (White).';
       if (el.modeDescLocal) el.modeDescLocal.textContent = 'Player 1 (Barcelona) vs Player 2 (Real Madrid) on one PC or gamepads.';
-      if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code. Barcelona vs Real Madrid over P2P or 2 tabs.';
-      el.btnHost.textContent = 'Host as Barcelona';
+      if (el.modeDescOnline) el.modeDescOnline.textContent = 'Host or Join a Room Code (1v1 / 2v2 / 3v3). Wait for everyone or Start with Bots!';
+      el.btnHost.textContent = 'Host Room (Barça)';
       el.btnHost.style.background = '#dc2626'; el.btnHost.style.borderColor = '#f87171'; el.btnHost.style.color = '#ffffff';
-      el.btnJoin.textContent = 'Join as Real Madrid';
+      el.btnJoin.textContent = 'Join Room';
       el.btnJoin.style.background = '#e2e8f0'; el.btnJoin.style.borderColor = '#ffffff'; el.btnJoin.style.color = '#0f172a';
       el.menuControlsStrip.innerHTML =
         '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • Space+K Finesse • J Trivela • F Pass • E Tackle • L-Click 🌈 • 1 Chop</div>' +
@@ -272,11 +284,132 @@
   function updateKickoffButtonText() {
     const icon = setup.sport === 'rugby' ? '🏉' : '⚽';
     const label = setup.sport === 'rugby' ? 'RUGBY LEAGUE' : 'FOOTBALL';
-    if (setup.mode === 'online') {
-      el.btnKickoff.textContent = icon + ' START ' + label + ' BOT PRACTICE WHILE WAITING';
-    } else {
-      el.btnKickoff.textContent = icon + ' KICKOFF ' + label;
+    const inUnstartedLobby = setup.mode === 'online' && currentLobby && currentLobby.room && !currentLobby.started;
+    if (el.btnKickoff) {
+      el.btnKickoff.classList.toggle('hidden', inUnstartedLobby);
+      if (setup.mode === 'online') {
+        el.btnKickoff.textContent = icon + ' PRACTICE VS BOTS (OFFLINE)';
+      } else {
+        el.btnKickoff.textContent = icon + ' KICKOFF ' + label;
+      }
     }
+  }
+
+  function escapeHtml(str) {
+    return String(str || '').replace(/[&<>"']/g, (ch) => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[ch]));
+  }
+
+  function renderLobbyUI(lobby) {
+    currentLobby = lobby && lobby.room ? lobby : null;
+    if (!el.lobbyBox) return;
+
+    if (!currentLobby || onlineRole === 'none') {
+      el.lobbyBox.classList.add('hidden');
+      if (el.btnStartWithBots) el.btnStartWithBots.classList.add('hidden');
+      if (el.lobbyGuestWait) el.lobbyGuestWait.classList.add('hidden');
+      updateKickoffButtonText();
+      return;
+    }
+
+    const info = window.GameNetwork.getInfo();
+    const tm = getTeamMeta(currentLobby.sport);
+    const maxPlayers = currentLobby.maxPlayers || 4;
+    const perTeam = Math.ceil(maxPlayers / 2);
+    const slots = currentLobby.slots || [];
+    const slotMap = {};
+    slots.forEach((s) => { slotMap[s.slot] = s; });
+
+    el.lobbyBox.classList.remove('hidden');
+    if (el.lobbyCodeText) el.lobbyCodeText.textContent = currentLobby.room;
+    if (el.lobbyFormatTag) {
+      el.lobbyFormatTag.textContent = currentLobby.format + 'v' + currentLobby.format + ' ' +
+        (currentLobby.sport === 'rugby' ? 'RUGBY' : 'FOOTBALL');
+    }
+    if (el.lobbyCountBadge) {
+      el.lobbyCountBadge.textContent = slots.length >= maxPlayers
+        ? ('FULL: ' + slots.length + ' / ' + maxPlayers)
+        : ('Waiting: ' + slots.length + ' / ' + maxPlayers);
+    }
+    if (el.lobbyTeam0Title) el.lobbyTeam0Title.textContent = tm.t0Name;
+    if (el.lobbyTeam1Title) el.lobbyTeam1Title.textContent = tm.t1Name;
+
+    function buildTeamRows(teamIdx) {
+      let html = '';
+      for (let i = 0; i < perTeam; i++) {
+        const slotIdx = i * 2 + teamIdx;
+        if (slotIdx >= maxPlayers) continue;
+        const entry = slotMap[slotIdx];
+        if (entry) {
+          const isMe = info.mySlot === slotIdx;
+          const tags = [];
+          if (slotIdx === 0) tags.push('HOST');
+          if (isMe) tags.push('YOU');
+          html += '<div class="lobby-slot filled' + (isMe ? ' is-me' : '') + '">' +
+            '<span>🟢 ' + escapeHtml(entry.name) + '</span>' +
+            (tags.length ? '<span class="lobby-slot-tag">' + tags.join(' • ') + '</span>' : '') +
+            '</div>';
+        } else {
+          html += '<div class="lobby-slot empty"><span>⏳ Waiting...</span><span style="font-size:10px;opacity:0.75;">or Bot</span></div>';
+        }
+      }
+      return html;
+    }
+
+    if (el.lobbyTeam0List) el.lobbyTeam0List.innerHTML = buildTeamRows(0);
+    if (el.lobbyTeam1List) el.lobbyTeam1List.innerHTML = buildTeamRows(1);
+
+    const isHostWaiting = onlineRole === 'host' && !currentLobby.started;
+    const isGuestWaiting = onlineRole === 'client' && !currentLobby.started;
+    if (el.btnStartWithBots) el.btnStartWithBots.classList.toggle('hidden', !isHostWaiting);
+    if (el.lobbyGuestWait) el.lobbyGuestWait.classList.toggle('hidden', !isGuestWaiting);
+    updateKickoffButtonText();
+  }
+
+  function leaveOnlineLobby() {
+    window.GameNetwork.disconnect();
+    onlineRole = 'none';
+    currentLobby = null;
+    remoteInputsBySlot = {};
+    if (el.hostCodeDisplay) el.hostCodeDisplay.classList.add('hidden');
+    if (el.onlineStatus) {
+      el.onlineStatus.textContent = 'Pick your Team Size below (1v1, 2v2, 3v3), then click Host or enter a Room Code to join the waiting lobby.';
+      el.onlineStatus.className = 'online-status';
+    }
+    renderLobbyUI(null);
+  }
+
+  function assignOnlineSlots(state, slots) {
+    if (!state) return;
+    const list = Array.isArray(slots) ? slots : [];
+    const t0Out = state.players.filter((p) => p.team === 0 && p.role !== 'gk');
+    const t1Out = state.players.filter((p) => p.team === 1 && p.role !== 'gk');
+    const slotToPlayerId = {};
+    const playerNameById = {};
+
+    list.forEach((entry) => {
+      const pool = entry.team === 0 ? t0Out : t1Out;
+      const idx = Math.floor(entry.slot / 2);
+      const pl = pool[idx] || pool[0];
+      if (pl) {
+        slotToPlayerId[entry.slot] = pl.id;
+        playerNameById[pl.id] = entry.name || ('P' + (entry.slot + 1));
+      }
+    });
+
+    state.slotToPlayerId = slotToPlayerId;
+    state.playerNameById = playerNameById;
+    state.redIsBot = !list.some((s) => s.team === 1);
+    if (slotToPlayerId[0] !== undefined) state.activeIds[0] = slotToPlayerId[0];
+    if (slotToPlayerId[1] !== undefined) state.activeIds[1] = slotToPlayerId[1];
+
+    const info = window.GameNetwork.getInfo();
+    state.myPlayerId = slotToPlayerId[info.mySlot] !== undefined ? slotToPlayerId[info.mySlot] : null;
+
+    // Keep remoteUsername useful for HUD badges
+    const oppEntry = list.find((s) => s.team !== info.myTeam) || list.find((s) => s.slot !== info.mySlot);
+    remoteUsername = oppEntry ? oppEntry.name : '';
   }
 
   function bindFormatPills() {
@@ -287,6 +420,13 @@
         const val = parseInt(btn.dataset.val, 10);
         if (setup.sport === 'rugby') setup.rugbyFormat = val;
         else setup.footballFormat = val;
+        // If host is alone in an unstarted waiting lobby, seamlessly update room capacity!
+        if (onlineRole === 'host' && currentLobby && !currentLobby.started && (currentLobby.slots || []).length <= 1) {
+          const maxPlayers = Math.min(6, val * 2);
+          const newCode = window.GameNetwork.hostRoom({ sport: setup.sport, format: val, maxPlayers });
+          if (el.hostCodeDisplay) el.hostCodeDisplay.textContent = newCode;
+          if (el.joinCodeInput) el.joinCodeInput.value = newCode;
+        }
       });
     });
   }
@@ -428,22 +568,32 @@
       window.GameAudio.startCrowdAmbience();
       if (setup.mode === 'online') {
         const info = window.GameNetwork.getInfo();
-        if (info.connected && info.role === 'host') {
-          startMatch('online_host');
+        if (info.role === 'host' && currentLobby && !currentLobby.started) {
+          window.GameNetwork.startWithBots();
         } else {
+          window.GameNetwork.disconnect();
+          onlineRole = 'none';
+          currentLobby = null;
           startMatch('bot');
         }
       } else {
         window.GameNetwork.disconnect();
         onlineRole = 'none';
+        currentLobby = null;
         startMatch(setup.mode);
       }
     });
 
-    // Online Host / Join
+    // Online Host / Join / Start with Bots / Leave
     el.btnHost.addEventListener('click', () => {
       window.GameAudio.ensureContext();
-      const code = window.GameNetwork.hostRoom();
+      const format = setup.sport === 'rugby' ? setup.rugbyFormat : setup.footballFormat;
+      const maxPlayers = Math.min(6, format * 2);
+      const code = window.GameNetwork.hostRoom({
+        sport: setup.sport,
+        format,
+        maxPlayers
+      });
       onlineRole = 'host';
       el.hostCodeDisplay.textContent = code;
       el.hostCodeDisplay.classList.remove('hidden');
@@ -462,6 +612,18 @@
       window.GameNetwork.joinRoom(code);
     });
 
+    if (el.btnStartWithBots) {
+      el.btnStartWithBots.addEventListener('click', () => {
+        window.GameAudio.ensureContext();
+        window.GameAudio.startCrowdAmbience();
+        window.GameNetwork.startWithBots();
+      });
+    }
+
+    if (el.btnLeaveLobby) {
+      el.btnLeaveLobby.addEventListener('click', leaveOnlineLobby);
+    }
+
     // HUD Quick Buttons
     el.btnFlickSport.addEventListener('click', flickSportLive);
     el.btnPauseFlick.addEventListener('click', flickSportLive);
@@ -478,6 +640,10 @@
     el.btnRestart.addEventListener('click', () => {
       setPaused(false);
       startMatch(matchState ? matchState.config.mode : setup.mode);
+      if (onlineRole === 'host' && currentLobby) {
+        assignOnlineSlots(matchState, currentLobby.slots || []);
+        updateRedControlUI();
+      }
     });
 
     el.btnQuitMenu.addEventListener('click', returnToMenu);
@@ -485,6 +651,10 @@
     el.btnRematch.addEventListener('click', () => {
       el.gameoverScreen.classList.add('hidden');
       startMatch(matchState ? matchState.config.mode : setup.mode);
+      if (onlineRole === 'host' && currentLobby) {
+        assignOnlineSlots(matchState, currentLobby.slots || []);
+        updateRedControlUI();
+      }
     });
   }
 
@@ -495,41 +665,71 @@
         el.onlineStatus.className = 'online-status' + (ok ? ' ok' : '');
       },
       onPing: (ms) => {
-        el.netPill.textContent = 'ONLINE • ' + ms + 'ms';
+        const fmt = currentLobby ? (' • ' + currentLobby.format + 'v' + currentLobby.format) : '';
+        el.netPill.textContent = 'ONLINE • ' + ms + 'ms' + fmt;
       },
-      onRemoteProfile: (name) => {
-        remoteUsername = name || '';
-        updateRedControlUI();
-      },
-      onPeerConnected: () => {
+      onLobbyUpdate: (lobby) => {
         const info = window.GameNetwork.getInfo();
         onlineRole = info.role;
-        remoteUsername = info.remoteUsername || remoteUsername;
+        renderLobbyUI(lobby);
+      },
+      onMatchStart: (lobby) => {
+        const info = window.GameNetwork.getInfo();
+        onlineRole = info.role;
+        currentLobby = lobby;
+        remoteInputsBySlot = {};
+
+        // Sync sport & team size with the room before building the match!
+        if (lobby.sport && lobby.sport !== setup.sport) {
+          selectSport(lobby.sport, false);
+        }
+        if (lobby.format) {
+          if (setup.sport === 'rugby') setup.rugbyFormat = lobby.format;
+          else setup.footballFormat = lobby.format;
+        }
+
         window.GameAudio.ensureContext();
         window.GameAudio.startCrowdAmbience();
-        const tm = getTeamMeta(setup.sport);
-        if (onlineRole === 'host') {
-          startMatch('online_host');
-          showToast((remoteUsername || 'Player 2') + ' joined as ' + tm.t1Full + '! Kickoff!', 3000);
+
+        startMatch(onlineRole === 'host' ? 'online_host' : 'online_client');
+        assignOnlineSlots(matchState, lobby.slots || []);
+        updateRedControlUI();
+
+        const humanCount = (lobby.slots || []).length;
+        const maxPlayers = lobby.maxPlayers || 2;
+        if (humanCount < maxPlayers) {
+          showToast('🤖 Kickoff with ' + humanCount + ' player' + (humanCount > 1 ? 's' : '') + ' + AI Bots!', 3000);
         } else {
-          startMatch('online_client');
-          showToast('Joined ' + (remoteUsername || 'Host') + ' as ' + tm.t1Full + '! Use WASD or Arrows!', 3200);
+          showToast('🔥 All ' + maxPlayers + ' players joined! Kickoff!', 3000);
         }
       },
-      onPeerDisconnected: () => {
-        if (appMode === 'playing' && matchState) {
-          if (onlineRole === 'host') {
-            matchState.redIsBot = true;
-            updateRedControlUI();
-            showToast('Player 2 disconnected — AI Bot took over Red Team!', 3500);
-          } else {
-            showToast('Disconnected from Host.', 3000);
-            returnToMenu();
-          }
+      onSlotLeft: (slot, name, slots) => {
+        delete remoteInputsBySlot[slot];
+        if (currentLobby) currentLobby.slots = slots || [];
+        if (matchState) {
+          assignOnlineSlots(matchState, slots || []);
+          updateRedControlUI();
+        }
+        showToast((name || 'Player') + ' left — AI Bot took over!', 3200);
+      },
+      onSlotJoined: (slot, team, name, slots) => {
+        if (currentLobby) currentLobby.slots = slots || [];
+        if (matchState) {
+          assignOnlineSlots(matchState, slots || []);
+          updateRedControlUI();
+        }
+        showToast((name || 'Player') + ' joined the match!', 2600);
+      },
+      onRoomClosed: (reason) => {
+        showToast(reason || 'Room closed.', 3200);
+        if (appMode !== 'menu') {
+          returnToMenu();
+        } else {
+          leaveOnlineLobby();
         }
       },
-      onRemoteInput: (inp) => {
-        remoteP2Input = Object.assign(emptyInput(), inp || {});
+      onRemoteInput: (slot, inp) => {
+        remoteInputsBySlot[slot] = Object.assign(emptyInput(), inp || {});
       },
       onStateSnapshot: (snap) => {
         if (onlineRole === 'client' && matchState) {
@@ -537,6 +737,10 @@
             selectSport(snap.sp, false);
           }
           window.GameNetwork.applySnapshot(matchState, snap);
+          const info = window.GameNetwork.getInfo();
+          if (matchState.slotToPlayerId && matchState.slotToPlayerId[info.mySlot] !== undefined) {
+            matchState.myPlayerId = matchState.slotToPlayerId[info.mySlot];
+          }
           if (matchState.phase === 'finished' && appMode !== 'gameover') {
             showGameOver();
           }
@@ -584,8 +788,8 @@
 
     const isOnline = mode === 'online_host' || mode === 'online_client';
     el.netPill.classList.toggle('hidden', !isOnline);
-    el.btnToggleBot.classList.toggle('hidden', mode === 'online_client');
-    el.btnFlickSport.classList.toggle('hidden', mode === 'online_client');
+    el.btnToggleBot.classList.toggle('hidden', isOnline);
+    el.btnFlickSport.classList.toggle('hidden', isOnline);
     el.tacklePill.classList.toggle('hidden', !isRugby);
 
     updateRedControlUI();
@@ -593,8 +797,7 @@
   }
 
   function returnToMenu() {
-    window.GameNetwork.disconnect();
-    onlineRole = 'none';
+    leaveOnlineLobby();
     appMode = 'menu';
     el.hud.classList.add('hidden');
     el.pauseScreen.classList.add('hidden');
@@ -760,14 +963,19 @@
     const isRugby = matchState && matchState.sport === 'rugby';
 
     if (onlineRole === 'client') {
+      const myTeam = window.GameNetwork.getInfo().myTeam;
       const up = keysDown.has('KeyW') || keysDown.has('ArrowUp');
       const down = keysDown.has('KeyS') || keysDown.has('ArrowDown');
       const left = keysDown.has('KeyA') || keysDown.has('ArrowLeft');
       const right = keysDown.has('KeyD') || keysDown.has('ArrowRight');
-      let dir = mapDirectionalInput(up, down, left, right, 1, camMode);
+      let dir = mapDirectionalInput(up, down, left, right, myTeam, camMode);
       const gp = pollGamepad(0);
       if (gp && (gp.ax !== 0 || gp.ay !== 0)) {
-        dir = camMode === 'action' ? { mx: gp.ay, mz: -gp.ax } : { mx: gp.ax, mz: gp.ay };
+        if (camMode === 'action') {
+          dir = myTeam === 0 ? { mx: -gp.ay, mz: gp.ax } : { mx: gp.ay, mz: -gp.ax };
+        } else {
+          dir = { mx: gp.ax, mz: gp.ay };
+        }
       }
       const shootNow = keysDown.has('Space') || keysDown.has('Enter') || keysDown.has('Numpad0') || (gp && gp.shoot);
       const passNow = isRugby
@@ -855,17 +1063,24 @@
     prevActions.p1Trivela = p1TrivNow;
     prevActions.p1Switch = p1SwNow;
 
-    if (onlineRole === 'host' && !matchState.redIsBot) {
-      const r = Object.assign({}, remoteP2Input);
-      remoteP2Input.shootReleased = false;
-      remoteP2Input.passPressed = false;
-      remoteP2Input.tacklePressed = false;
-      remoteP2Input.rainbowPressed = false;
-      remoteP2Input.chopPressed = false;
-      remoteP2Input.finessePressed = false;
-      remoteP2Input.trivelaPressed = false;
-      remoteP2Input.switchPressed = false;
-      return [inp1, r];
+    if (onlineRole === 'host') {
+      const bySlot = { 0: inp1 };
+      Object.keys(remoteInputsBySlot).forEach((sKey) => {
+        const src = remoteInputsBySlot[sKey];
+        if (!src) return;
+        bySlot[sKey] = Object.assign({}, src);
+        src.shootReleased = false;
+        src.passPressed = false;
+        src.tacklePressed = false;
+        src.rainbowPressed = false;
+        src.chopPressed = false;
+        src.finessePressed = false;
+        src.trivelaPressed = false;
+        src.switchPressed = false;
+      });
+      const res = [inp1, bySlot[1] || emptyInput()];
+      res.bySlot = bySlot;
+      return res;
     }
 
     // Player 2 (Red Team)
@@ -1339,12 +1554,16 @@
         updateHUD(matchState);
       }
 
-      const localTeam = onlineRole === 'client' ? 1 : 0;
+      const netInfo = (onlineRole === 'host' || onlineRole === 'client') ? window.GameNetwork.getInfo() : null;
+      const localTeam = netInfo ? netInfo.myTeam : 0;
+      if (netInfo && matchState.slotToPlayerId && matchState.slotToPlayerId[netInfo.mySlot] !== undefined) {
+        matchState.myPlayerId = matchState.slotToPlayerId[netInfo.mySlot];
+      }
       const myTag = playerUsername || 'P1';
       const oppTag = remoteUsername || (onlineRole === 'client' ? 'HOST' : 'P2');
       matchState.playerLabels = [
-        onlineRole === 'client' ? oppTag : myTag,
-        matchState.redIsBot ? 'BOT' : (onlineRole === 'client' ? myTag : (onlineRole === 'host' ? oppTag : 'P2'))
+        onlineRole === 'client' && localTeam === 1 ? oppTag : myTag,
+        matchState.redIsBot ? 'BOT' : (onlineRole === 'client' && localTeam === 1 ? myTag : (onlineRole === 'host' ? oppTag : 'P2'))
       ];
       window.GameRenderer.render(matchState, dt, localTeam, timeSec);
     }

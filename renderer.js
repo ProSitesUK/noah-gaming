@@ -1730,10 +1730,11 @@ window.GameRenderer = (function () {
         }
       }
 
-      // Active highlight ring & overhead marker
+      // Active highlight ring & overhead marker (supports 1v1, 2v2, and multi-player online!)
+      const customLabel = state.playerNameById && state.playerNameById[p.id];
       const isP1Active = p.id === state.activeIds[0];
       const isP2Active = p.id === state.activeIds[1];
-      const isControlled = isP1Active || isP2Active;
+      const isControlled = !!customLabel || isP1Active || isP2Active;
 
       m.ring.visible = isControlled;
       m.arrow.visible = isControlled;
@@ -1759,7 +1760,7 @@ window.GameRenderer = (function () {
         m.marker.position.y = 2.75 + Math.sin(timeSec * 7) * 0.14;
 
         // Floating 3D username above active player's head during matches
-        const label = state.playerLabels && state.playerLabels[p.team];
+        const label = customLabel || (state.playerLabels && state.playerLabels[p.team]);
         if (!state.isMenuDemo && label) {
           const nk = label + '|' + p.team + '|' + (isRugby ? 'r' : 'f');
           if (m.lastNameKey !== nk) {
@@ -1951,8 +1952,9 @@ window.GameRenderer = (function () {
         targetPos = new THREE.Vector3(gx * 0.76, 15, 22);
         targetLook = new THREE.Vector3(gx, 2, b.z * 0.4);
       } else if (cameraMode === 'action') {
-        const focus = localTeamPerspective === 1 ? p2 : p1;
-        const dir = localTeamPerspective === 1 ? 1 : -1;
+        const myFocus = state.myPlayerId ? state.players.find((pl) => pl.id === state.myPlayerId) : null;
+        const focus = myFocus || (localTeamPerspective === 1 ? p2 : p1);
+        const dir = focus.team === 1 ? 1 : -1;
         targetPos = new THREE.Vector3(focus.x + dir * 16.5, 10.5, focus.z * 0.75 + b.z * 0.2);
         targetLook = new THREE.Vector3(
           focus.x * 0.4 + b.x * 0.6 - dir * 7,

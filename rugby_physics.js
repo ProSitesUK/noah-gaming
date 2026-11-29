@@ -756,7 +756,11 @@ window.RugbyPhysics = (function () {
             launchConversionBall(state, (Math.random() - 0.5) * 2 * spread, emitEvent);
           }
         } else {
-          const inp = inputs[conv.team];
+          let inp = inputs[conv.team];
+          if (state.slotToPlayerId && inputs && inputs.bySlot) {
+            const kickerSlot = conv.team === 0 ? '0' : '1';
+            if (inputs.bySlot[kickerSlot]) inp = inputs.bySlot[kickerSlot];
+          }
           if ((inp && (inp.shootHeld || inp.shootReleased || inp.passPressed)) || conv.timer <= 0) {
             launchConversionBall(state, conv.cursor, emitEvent);
           }
@@ -818,17 +822,29 @@ window.RugbyPhysics = (function () {
     }
 
     // Handle Q / RightShift: Fend if carrying ball, Switch Defender if off-ball!
-    [0, 1].forEach((team) => {
-      const inp = inputs[team];
-      if (!inp || !inp.switchPressed) return;
-      if (team === 1 && state.redIsBot) return;
-      const act = state.players.find((p) => p.id === state.activeIds[team]);
-      if (act && state.ball.ownerId === act.id) {
-        executeFend(state, act, emitEvent);
-      } else {
-        switchActivePlayer(state, team);
+    if (state.slotToPlayerId && inputs && inputs.bySlot) {
+      for (const sKey in state.slotToPlayerId) {
+        const inp = inputs.bySlot[sKey];
+        if (!inp || !inp.switchPressed) continue;
+        const pid = state.slotToPlayerId[sKey];
+        const act = state.players.find((p) => p.id === pid);
+        if (act && state.ball.ownerId === act.id) {
+          executeFend(state, act, emitEvent);
+        }
       }
-    });
+    } else {
+      [0, 1].forEach((team) => {
+        const inp = inputs[team];
+        if (!inp || !inp.switchPressed) return;
+        if (team === 1 && state.redIsBot) return;
+        const act = state.players.find((p) => p.id === state.activeIds[team]);
+        if (act && state.ball.ownerId === act.id) {
+          executeFend(state, act, emitEvent);
+        } else {
+          switchActivePlayer(state, team);
+        }
+      });
+    }
 
     // Update Players
     state.players.forEach((p) => {
@@ -841,15 +857,32 @@ window.RugbyPhysics = (function () {
       p.diveTimer = Math.max(0, p.diveTimer - stepDt);
 
       let cmd = null;
-      const isTeamHuman = (p.team === 0 && !state.isMenuDemo) || (p.team === 1 && !state.redIsBot);
-      const isActive = state.activeIds[p.team] === p.id;
-
-      if (isTeamHuman && isActive) {
-        cmd = inputs[p.team] || { mx: 0, mz: 0 };
-      } else if (window.RugbyAI) {
-        cmd = window.RugbyAI.computeCommand(state, p, stepDt);
+      if (state.slotToPlayerId && inputs && inputs.bySlot) {
+        let ownerSlot = null;
+        for (const sKey in state.slotToPlayerId) {
+          if (state.slotToPlayerId[sKey] === p.id) {
+            ownerSlot = sKey;
+            break;
+          }
+        }
+        if (ownerSlot !== null && inputs.bySlot[ownerSlot]) {
+          cmd = inputs.bySlot[ownerSlot];
+        } else if (window.RugbyAI) {
+          cmd = window.RugbyAI.computeCommand(state, p, stepDt);
+        } else {
+          cmd = { mx: 0, mz: 0 };
+        }
       } else {
-        cmd = { mx: 0, mz: 0 };
+        const isTeamHuman = (p.team === 0 && !state.isMenuDemo) || (p.team === 1 && !state.redIsBot);
+        const isActive = state.activeIds[p.team] === p.id;
+
+        if (isTeamHuman && isActive) {
+          cmd = inputs[p.team] || { mx: 0, mz: 0 };
+        } else if (window.RugbyAI) {
+          cmd = window.RugbyAI.computeCommand(state, p, stepDt);
+        } else {
+          cmd = { mx: 0, mz: 0 };
+        }
       }
 
       applyPlayerCommand(state, p, cmd, stepDt, emitEvent);

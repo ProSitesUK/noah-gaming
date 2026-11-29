@@ -1,62 +1,33 @@
 // ============================================================================
-// STRIKER 3D - Ploi WebSocket Server (/ws) + PeerJS WebRTC + BroadcastChannel
+// STRIKER 3D - Multi-Player Lobby Network Layer (Ploi /ws + BroadcastChannel)
+// Supports 1v1 (2P), 2v2 (4P), 3v3 (6P) Waiting Lobbies + "Start with Bots"
 // ============================================================================
 window.GameNetwork = (function () {
   const ROOM_PREFIX = 'striker3d-room-';
   let role = 'none'; // 'none' | 'host' | 'client'
   let roomCode = '';
   let ws = null;
-  let peer = null;
-  let conn = null;
   let bc = null;
-  let transport = 'none'; // 'ws' | 'peerjs' | 'bc'
+  let transport = 'none'; // 'ws' | 'bc'
   let connected = false;
+  let started = false;
   let handlers = {};
   let pingMs = 0;
   let pingInterval = null;
-  let connectTimeout = null;
   let localUsername = 'PLAYER';
-  let remoteUsername = '';
-
-  // Reliable public STUN + TURN ICE servers so connections work across home/mobile/strict NAT routers!
-  const PEER_OPTIONS = {
-    debug: 1,
-    secure: true,
-    config: {
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
-        { urls: 'stun:stun.cloudflare.com:3478' },
-        {
-          urls: 'turn:openrelay.metered.ca:80',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-          username: 'openrelayproject',
-          credential: 'openrelayproject'
-        }
-      ]
-    }
+  let mySlot = 0;
+  let myTeam = 0;
+  let lobbyState = {
+    room: '',
+    sport: 'football',
+    format: 2,
+    maxPlayers: 4,
+    started: false,
+    slots: [] // [{ slot, team, name }]
   };
-
-  function clearConnectTimeout() {
-    if (connectTimeout) {
-      clearTimeout(connectTimeout);
-      connectTimeout = null;
-    }
-  }
 
   function setUsername(name) {
     localUsername = String(name || 'PLAYER').trim().slice(0, 16) || 'PLAYER';
-    if (connected) sendRaw({ t: 'profile', name: localUsername });
   }
 
   function generateRoomCode() {
@@ -72,8 +43,12 @@ window.GameNetwork = (function () {
     handlers = h || {};
   }
 
-  function emitStatus(msg, isConnected) {
-    if (handlers.onStatus) handlers.onStatus(msg, !!isConnected);
+  function emitStatus(msg, isOk) {
+    if (handlers.onStatus) handlers.onStatus(msg, !!isOk);
+  }
+
+  function emitLobby() {
+    if (handlers.onLobbyUpdate) handlers.onLobbyUpdate(Object.assign({}, lobbyState));
   }
 
   function getWebSocketUrl() {
@@ -85,9 +60,12 @@ window.GameNetwork = (function () {
 
   function disconnect() {
     connected = false;
+    started = false;
     transport = 'none';
     role = 'none';
-    clearConnectTimeout();
+    mySlot = 0;
+    myTeam = 0;
+    lobbyState = { room: '', sport: 'football', format: 2, maxPlayers: 4, started: false, slots: [] };
     if (pingInterval) {
       clearInterval(pingInterval);
       pingInterval = null;
@@ -96,22 +74,32 @@ window.GameNetwork = (function () {
       try { ws.onclose = null; ws.onerror = null; ws.close(); } catch (e) {}
       ws = null;
     }
-    if (conn) {
-      try { conn.close(); } catch (e) {}
-      conn = null;
-    }
-    if (peer) {
-      try { peer.destroy(); } catch (e) {}
-      peer = null;
-    }
     if (bc) {
       try { bc.close(); } catch (e) {}
       bc = null;
     }
   }
 
+  function sendRaw(obj) {
+    if (transport === 'ws' && ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(obj)); } catch (e) {}
+    } else if (transport === 'bc' && bc) {
+      try { bc.postMessage({ senderSlot: mySlot, senderRole: role, payload: obj }); } catch (e) {}
+    }
+  }
+
+  function startPingLoop() {
+    if (pingInterval) clearInterval(pingInterval);
+    pingInterval = setInterval(() => {
+      if (connected || (transport === 'ws' && ws && ws.readyState === 1)) {
+        sendRaw({ t: 'ping', ts: performance.now() });
+      }
+    }, 1500);
+  }
+
   function handleMessage(data) {
     if (!data || typeof data !== 'object') return;
+
     if (data.t === 'ping') {
       sendRaw({ t: 'pong', ts: data.ts });
       return;
@@ -121,44 +109,95 @@ window.GameNetwork = (function () {
       if (handlers.onPing) handlers.onPing(pingMs);
       return;
     }
-    if (data.t === 'profile' && data.name) {
-      remoteUsername = String(data.name).trim().slice(0, 16);
-      if (handlers.onRemoteProfile) handlers.onRemoteProfile(remoteUsername);
+    if (data.t === 'ws_error') {
+      emitStatus(data.msg || 'Server error.', false);
       return;
     }
-    if (data.t === 'hello' && role === 'host') {
-      if (data.name) {
-        remoteUsername = String(data.name).trim().slice(0, 16);
-        if (handlers.onRemoteProfile) handlers.onRemoteProfile(remoteUsername);
-      }
-      if (!connected) {
-        connected = true;
-        sendRaw({ t: 'welcome', config: data.config || null, name: localUsername });
-        emitStatus((remoteUsername || 'Player 2') + ' connected! Starting match...', true);
-        if (handlers.onPeerConnected) handlers.onPeerConnected();
-      }
+    if (data.t === 'ws_hosted') {
+      connected = true;
+      mySlot = 0;
+      myTeam = 0;
+      lobbyState = {
+        room: data.room,
+        sport: data.sport,
+        format: data.format,
+        maxPlayers: data.maxPlayers,
+        started: false,
+        slots: [{ slot: 0, team: 0, name: localUsername }]
+      };
+      startPingLoop();
+      emitStatus('Lobby READY (' + data.room + ') — Waiting for players (1/' + data.maxPlayers + ')', true);
+      emitLobby();
       return;
     }
-    if (data.t === 'welcome' && role === 'client') {
-      if (data.name) {
-        remoteUsername = String(data.name).trim().slice(0, 16);
-        if (handlers.onRemoteProfile) handlers.onRemoteProfile(remoteUsername);
+    if (data.t === 'ws_joined') {
+      connected = true;
+      mySlot = data.slot;
+      myTeam = data.team;
+      lobbyState = {
+        room: data.room,
+        sport: data.sport,
+        format: data.format,
+        maxPlayers: data.maxPlayers,
+        started: !!data.started,
+        slots: data.slots || []
+      };
+      startPingLoop();
+      emitStatus('Joined room ' + data.room + ' — Waiting for lobby (' + lobbyState.slots.length + '/' + lobbyState.maxPlayers + ')', true);
+      emitLobby();
+      return;
+    }
+    if (data.t === 'ws_lobby') {
+      lobbyState = {
+        room: data.room || roomCode,
+        sport: data.sport || lobbyState.sport,
+        format: data.format || lobbyState.format,
+        maxPlayers: data.maxPlayers || lobbyState.maxPlayers,
+        started: !!data.started,
+        slots: data.slots || []
+      };
+      if (!lobbyState.started) {
+        emitStatus('Room ' + lobbyState.room + ' — Players in lobby: ' + lobbyState.slots.length + ' / ' + lobbyState.maxPlayers, true);
       }
-      if (!connected) {
-        connected = true;
-        emitStatus('Connected to ' + (remoteUsername || 'Host') + '! Entering stadium...', true);
-        if (handlers.onPeerConnected) handlers.onPeerConnected();
-      }
+      emitLobby();
+      return;
+    }
+    if (data.t === 'ws_start') {
+      started = true;
+      lobbyState = {
+        room: data.room || roomCode,
+        sport: data.sport || lobbyState.sport,
+        format: data.format || lobbyState.format,
+        maxPlayers: data.maxPlayers || lobbyState.maxPlayers,
+        started: true,
+        slots: data.slots || lobbyState.slots
+      };
+      emitStatus('Match starting! (' + lobbyState.slots.length + ' humans' + (lobbyState.slots.length < lobbyState.maxPlayers ? ' + Bots' : '') + ')', true);
+      emitLobby();
+      if (handlers.onMatchStart) handlers.onMatchStart(Object.assign({}, lobbyState));
+      return;
+    }
+    if (data.t === 'slot_left') {
+      lobbyState.slots = data.slots || lobbyState.slots;
+      emitLobby();
+      if (handlers.onSlotLeft) handlers.onSlotLeft(data.slot, data.name, lobbyState.slots);
+      return;
+    }
+    if (data.t === 'slot_joined') {
+      lobbyState.slots = data.slots || lobbyState.slots;
+      emitLobby();
+      if (handlers.onSlotJoined) handlers.onSlotJoined(data.slot, data.team, data.name, lobbyState.slots);
       return;
     }
     if (data.t === 'bye') {
       connected = false;
-      emitStatus('Opponent disconnected.', false);
-      if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
+      started = false;
+      emitStatus(data.reason || 'Disconnected from room.', false);
+      if (handlers.onRoomClosed) handlers.onRoomClosed(data.reason || 'Host closed the room.');
       return;
     }
     if (data.t === 'input' && handlers.onRemoteInput) {
-      handlers.onRemoteInput(data.d);
+      handlers.onRemoteInput(data.slot !== undefined ? data.slot : 1, data.d);
       return;
     }
     if (data.t === 'snap' && handlers.onStateSnapshot) {
@@ -171,44 +210,32 @@ window.GameNetwork = (function () {
     }
   }
 
-  function sendRaw(obj) {
-    if (transport === 'ws' && ws && ws.readyState === 1) {
-      try { ws.send(JSON.stringify(obj)); } catch (e) {}
-    } else if (transport === 'peerjs' && conn && conn.open) {
-      try { conn.send(obj); } catch (e) {}
-    } else if (transport === 'bc' && bc) {
-      try { bc.postMessage({ sender: role, payload: obj }); } catch (e) {}
-    }
-  }
-
-  function startPingLoop() {
-    if (pingInterval) clearInterval(pingInterval);
-    pingInterval = setInterval(() => {
-      if (connected) sendRaw({ t: 'ping', ts: performance.now() });
-    }, 1500);
-  }
-
-  function hostRoom(customCode) {
+  function hostRoom(opts) {
     disconnect();
+    const cfg = opts || {};
     role = 'host';
-    roomCode = (customCode || generateRoomCode()).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    mySlot = 0;
+    myTeam = 0;
+    roomCode = (cfg.code || generateRoomCode()).toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const sport = cfg.sport === 'rugby' ? 'rugby' : 'football';
+    const format = Math.max(1, Math.min(7, parseInt(cfg.format || 2, 10) || 2));
+    const maxPlayers = Math.max(2, Math.min(6, parseInt(cfg.maxPlayers || (format * 2), 10) || 2));
+
+    lobbyState = {
+      room: roomCode,
+      sport,
+      format,
+      maxPlayers,
+      started: false,
+      slots: [{ slot: 0, team: 0, name: localUsername }]
+    };
     emitStatus('Creating room ' + roomCode + '...', false);
+    emitLobby();
 
-    // 1. Always open BroadcastChannel for instant same-browser 2-tab play!
-    if (typeof BroadcastChannel !== 'undefined') {
-      bc = new BroadcastChannel(ROOM_PREFIX + roomCode);
-      bc.onmessage = (ev) => {
-        if (!ev.data || ev.data.sender === role) return;
-        if (!connected && ev.data.payload && ev.data.payload.t === 'hello') {
-          transport = 'bc';
-          clearConnectTimeout();
-          startPingLoop();
-        }
-        handleMessage(ev.data.payload);
-      };
-    }
+    // Local same-browser BroadcastChannel fallback (for testing on localhost without /ws)
+    setupLocalBroadcastHost();
 
-    // 2. Try Ploi / Server WebSocket Relay (/ws) FIRST — 100% firewall/NAT-proof!
+    // Primary: Ploi /ws WebSocket server!
     const wsUrl = getWebSocketUrl();
     if (wsUrl) {
       let wsOpened = false;
@@ -217,102 +244,102 @@ window.GameNetwork = (function () {
         ws.onopen = () => {
           wsOpened = true;
           transport = 'ws';
-          ws.send(JSON.stringify({ t: 'ws_host', room: roomCode, name: localUsername }));
+          ws.send(JSON.stringify({
+            t: 'ws_host',
+            room: roomCode,
+            sport,
+            format,
+            maxPlayers,
+            name: localUsername
+          }));
         };
         ws.onmessage = (ev) => {
           let data;
           try { data = JSON.parse(ev.data); } catch (e) { return; }
-          if (data.t === 'ws_hosted') {
-            transport = 'ws';
-            emitStatus('Online Room READY (Server)! Share code ' + roomCode + ' with Player 2.', false);
-            return;
-          }
-          if (data.t === 'ws_error') {
-            emitStatus(data.msg || 'Server error creating room.', false);
-            return;
-          }
-          if (data.t === 'hello') {
-            transport = 'ws';
-            clearConnectTimeout();
-            startPingLoop();
-          }
           handleMessage(data);
         };
         ws.onerror = () => {
           if (!wsOpened && role === 'host') {
             try { ws.close(); } catch (e) {}
             ws = null;
-            startPeerHostFallback();
+            transport = 'bc';
+            connected = true;
+            emitStatus('Local 2-Tab Lobby READY (' + roomCode + ') — ' + lobbyState.slots.length + '/' + maxPlayers + ' players', true);
+            emitLobby();
           }
         };
         ws.onclose = () => {
           if (wsOpened && connected && transport === 'ws') {
             connected = false;
+            started = false;
             emitStatus('Disconnected from game server.', false);
-            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
+            if (handlers.onRoomClosed) handlers.onRoomClosed('Disconnected from game server.');
           }
         };
       } catch (e) {
-        startPeerHostFallback();
+        transport = 'bc';
+        connected = true;
       }
     } else {
-      startPeerHostFallback();
+      transport = 'bc';
+      connected = true;
     }
 
     return roomCode;
   }
 
-  function startPeerHostFallback() {
-    if (role !== 'host') return;
-    // Fallback: PeerJS WebRTC for static hosts without /ws backend
-    if (typeof window.Peer !== 'undefined') {
-      try {
-        peer = new window.Peer(ROOM_PREFIX + roomCode, PEER_OPTIONS);
-        peer.on('open', () => {
-          emitStatus('Online Room READY (P2P)! Share code ' + roomCode + ' with Player 2.', false);
-        });
-        peer.on('connection', (c) => {
-          if (connected) { c.close(); return; }
-          conn = c;
-          transport = 'peerjs';
-          let opened = false;
-          const onOpen = () => {
-            if (opened) return;
-            opened = true;
-            connected = true;
-            clearConnectTimeout();
-            startPingLoop();
-            sendRaw({ t: 'welcome', name: localUsername });
-            sendRaw({ t: 'profile', name: localUsername });
-            emitStatus((remoteUsername || 'Player 2') + ' joined online!', true);
-            if (handlers.onPeerConnected) handlers.onPeerConnected();
-          };
-          conn.on('data', handleMessage);
-          conn.on('open', onOpen);
-          if (conn.open) onOpen();
-          conn.on('close', () => {
-            connected = false;
-            emitStatus('Player 2 disconnected.', false);
-            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
-          });
-          conn.on('error', (err) => {
-            if (!connected) emitStatus('Connection error: ' + (err && err.type ? err.type : 'failed'), false);
-          });
-        });
-        peer.on('error', (err) => {
-          const kind = err && err.type ? err.type : 'network';
-          if (kind === 'unavailable-id') {
-            emitStatus('Room code already in use — click Host again for a fresh code!', false);
-          } else {
-            emitStatus('Online signaling error (' + kind + '). Local 2-Tab still works (' + roomCode + ').', false);
+  function setupLocalBroadcastHost() {
+    if (typeof BroadcastChannel === 'undefined') return;
+    bc = new BroadcastChannel(ROOM_PREFIX + roomCode);
+    bc.onmessage = (ev) => {
+      if (!ev.data || ev.data.senderRole === 'host') return;
+      const p = ev.data.payload;
+      if (!p) return;
+      if (p.t === 'bc_join') {
+        transport = 'bc';
+        connected = true;
+        // Assign next open slot
+        let freeSlot = -1;
+        for (let s = 1; s < lobbyState.maxPlayers; s++) {
+          if (!lobbyState.slots.some((sl) => sl.slot === s)) {
+            freeSlot = s;
+            break;
+          }
+        }
+        if (freeSlot === -1) {
+          bc.postMessage({ senderRole: 'host', targetTag: p.tag, payload: { t: 'ws_error', msg: 'Room is full!' } });
+          return;
+        }
+        const entry = { slot: freeSlot, team: freeSlot % 2, name: String(p.name || 'PLAYER').slice(0, 16) };
+        lobbyState.slots.push(entry);
+        lobbyState.slots.sort((a, b) => a.slot - b.slot);
+        bc.postMessage({
+          senderRole: 'host',
+          targetTag: p.tag,
+          payload: {
+            t: 'ws_joined',
+            room: roomCode,
+            slot: entry.slot,
+            team: entry.team,
+            sport: lobbyState.sport,
+            format: lobbyState.format,
+            maxPlayers: lobbyState.maxPlayers,
+            started: lobbyState.started,
+            slots: lobbyState.slots
           }
         });
-      } catch (e) {
-        emitStatus('Online PeerJS init failed — Local 2-Tab ready (' + roomCode + ').', false);
+        bc.postMessage({ senderRole: 'host', payload: { t: 'ws_lobby', ...lobbyState } });
+        emitLobby();
+        if (lobbyState.started) {
+          bc.postMessage({ senderRole: 'host', targetTag: p.tag, payload: { t: 'ws_start', ...lobbyState, withBots: true } });
+          if (handlers.onSlotJoined) handlers.onSlotJoined(entry.slot, entry.team, entry.name, lobbyState.slots);
+        } else if (lobbyState.slots.length >= lobbyState.maxPlayers) {
+          startWithBots();
+        }
+        return;
       }
-    } else {
-      emitStatus('Local 2-Tab ready (' + roomCode + ').', false);
-    }
+      handleMessage(p);
+    };
   }
 
   function joinRoom(code) {
@@ -325,22 +352,17 @@ window.GameNetwork = (function () {
     }
     emitStatus('Connecting to room ' + roomCode + '...', false);
 
-    // 1. Try BroadcastChannel immediately (same browser tab)
+    const myTag = 'c-' + Math.random().toString(36).slice(2, 8);
     if (typeof BroadcastChannel !== 'undefined') {
       bc = new BroadcastChannel(ROOM_PREFIX + roomCode);
       bc.onmessage = (ev) => {
-        if (!ev.data || ev.data.sender === role) return;
-        if (!connected) {
-          transport = 'bc';
-          clearConnectTimeout();
-          startPingLoop();
-        }
+        if (!ev.data || ev.data.senderRole !== 'host') return;
+        if (ev.data.targetTag && ev.data.targetTag !== myTag) return;
+        if (transport === 'none') transport = 'bc';
         handleMessage(ev.data.payload);
       };
-      bc.postMessage({ sender: role, payload: { t: 'hello', name: localUsername } });
     }
 
-    // 2. Try Ploi / Server WebSocket Relay (/ws) FIRST — instant & firewall-proof!
     const wsUrl = getWebSocketUrl();
     if (wsUrl) {
       let wsOpened = false;
@@ -354,113 +376,60 @@ window.GameNetwork = (function () {
         ws.onmessage = (ev) => {
           let data;
           try { data = JSON.parse(ev.data); } catch (e) { return; }
-          if (data.t === 'ws_error') {
-            clearConnectTimeout();
-            emitStatus(data.msg || 'Could not join room ' + roomCode, false);
-            return;
-          }
-          if (data.t === 'welcome') {
-            transport = 'ws';
-            clearConnectTimeout();
-            startPingLoop();
-          }
           handleMessage(data);
         };
         ws.onerror = () => {
-          if (!wsOpened && !connected && role === 'client') {
+          if (!wsOpened && role === 'client') {
             try { ws.close(); } catch (e) {}
             ws = null;
-            startPeerJoinFallback();
+            if (bc) {
+              transport = 'bc';
+              bc.postMessage({ senderRole: 'client', payload: { t: 'bc_join', tag: myTag, name: localUsername } });
+            } else {
+              emitStatus('Could not reach multiplayer server on /ws.', false);
+            }
           }
         };
         ws.onclose = () => {
           if (wsOpened && connected && transport === 'ws') {
             connected = false;
+            started = false;
             emitStatus('Disconnected from game server.', false);
-            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
+            if (handlers.onRoomClosed) handlers.onRoomClosed('Disconnected from game server.');
           }
         };
       } catch (e) {
-        startPeerJoinFallback();
+        if (bc) {
+          transport = 'bc';
+          bc.postMessage({ senderRole: 'client', payload: { t: 'bc_join', tag: myTag, name: localUsername } });
+        }
       }
-    } else {
-      startPeerJoinFallback();
+    } else if (bc) {
+      transport = 'bc';
+      bc.postMessage({ senderRole: 'client', payload: { t: 'bc_join', tag: myTag, name: localUsername } });
     }
   }
 
-  function startPeerJoinFallback() {
-    if (role !== 'client' || connected) return;
-    if (typeof window.Peer === 'undefined') {
-      emitStatus('No WebSocket server found on /ws and PeerJS unavailable.', false);
-      return;
-    }
-
-    try {
-      peer = new window.Peer(undefined, PEER_OPTIONS);
-
-      connectTimeout = setTimeout(() => {
-        if (!connected) {
-          emitStatus('Timed out reaching ' + roomCode + '. Make sure Host clicked Host first & stays on the page, then retry.', false);
-        }
-      }, 15000);
-
-      peer.on('open', () => {
-        if (connected) return;
-        emitStatus('Dialing Host room ' + roomCode + ' (P2P fallback)...', false);
-        conn = peer.connect(ROOM_PREFIX + roomCode, { reliable: true, serialization: 'json' });
-        let opened = false;
-        const onOpen = () => {
-          if (opened || connected) return;
-          opened = true;
-          transport = 'peerjs';
-          connected = true;
-          clearConnectTimeout();
-          startPingLoop();
-          sendRaw({ t: 'hello', name: localUsername });
-          sendRaw({ t: 'profile', name: localUsername });
-          emitStatus('Connected online to Host!', true);
-          if (handlers.onPeerConnected) handlers.onPeerConnected();
-        };
-        conn.on('data', handleMessage);
-        conn.on('open', onOpen);
-        if (conn.open) onOpen();
-        conn.on('close', () => {
-          connected = false;
-          emitStatus('Disconnected from Host.', false);
-          if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
-        });
-        conn.on('error', (err) => {
-          if (!connected) {
-            clearConnectTimeout();
-            emitStatus('Could not connect to room ' + roomCode + ' (' + (err && err.type ? err.type : 'failed') + ').', false);
-          }
-        });
-      });
-
-      peer.on('error', (err) => {
-        if (!connected) {
-          const kind = err && err.type ? err.type : 'network';
-          if (kind === 'peer-unavailable') {
-            clearConnectTimeout();
-            emitStatus('Room ' + roomCode + ' not found! Check the code & make sure Host clicked Host first.', false);
-          } else {
-            emitStatus('Connection error (' + kind + ') for room ' + roomCode + '. Try again.', false);
-          }
-        }
-      });
-    } catch (e) {
-      clearConnectTimeout();
-      emitStatus('Could not start online connection: ' + e.message, false);
+  function startWithBots() {
+    if (role !== 'host') return;
+    if (transport === 'ws' && ws && ws.readyState === 1) {
+      ws.send(JSON.stringify({ t: 'ws_start_bots' }));
+    } else {
+      lobbyState.started = true;
+      started = true;
+      if (bc) bc.postMessage({ senderRole: 'host', payload: { t: 'ws_start', ...lobbyState, withBots: true } });
+      emitLobby();
+      if (handlers.onMatchStart) handlers.onMatchStart(Object.assign({}, lobbyState));
     }
   }
 
   function sendInput(inp) {
-    if (!connected) return;
-    sendRaw({ t: 'input', d: inp });
+    if (!started || role !== 'client') return;
+    sendRaw({ t: 'input', slot: mySlot, d: inp });
   }
 
   function sendSnapshot(state) {
-    if (!connected || role !== 'host') return;
+    if (!started || role !== 'host') return;
     const snap = {
       sp: state.sport || 'football',
       ph: state.phase,
@@ -501,6 +470,8 @@ window.GameNetwork = (function () {
         r: state.conversion.result || ''
       } : null,
       ac: state.activeIds,
+      slm: state.slotToPlayerId || null,
+      pln: state.playerNameById || null,
       rb: state.redIsBot ? 1 : 0,
       st: state.stats,
       b: [
@@ -534,7 +505,7 @@ window.GameNetwork = (function () {
   }
 
   function sendEvent(name, payload) {
-    if (!connected || role !== 'host') return;
+    if (!started || role !== 'host') return;
     sendRaw({ t: 'event', name, payload });
   }
 
@@ -584,6 +555,8 @@ window.GameNetwork = (function () {
       };
     }
     state.activeIds = snap.ac;
+    if (snap.slm) state.slotToPlayerId = snap.slm;
+    if (snap.pln) state.playerNameById = snap.pln;
     state.redIsBot = !!snap.rb;
     if (snap.st) state.stats = snap.st;
 
@@ -595,7 +568,6 @@ window.GameNetwork = (function () {
     state.ball.curveTrail = b[8] || 0;
     state.ball.curveType = b[9] || '';
 
-    // Sync player list if format or sport changed
     const needsRebuild = state.players.length !== snap.p.length ||
       (snap.p.length > 0 && state.players[0] && state.players[0].id !== snap.p[0][0]);
 
@@ -641,7 +613,18 @@ window.GameNetwork = (function () {
   }
 
   function getInfo() {
-    return { role, roomCode, connected, transport, pingMs, localUsername, remoteUsername };
+    return {
+      role,
+      roomCode,
+      connected,
+      started,
+      transport,
+      pingMs,
+      localUsername,
+      mySlot,
+      myTeam,
+      lobby: Object.assign({}, lobbyState)
+    };
   }
 
   return {
@@ -649,6 +632,7 @@ window.GameNetwork = (function () {
     setUsername,
     hostRoom,
     joinRoom,
+    startWithBots,
     disconnect,
     sendInput,
     sendSnapshot,

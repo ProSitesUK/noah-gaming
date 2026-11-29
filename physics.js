@@ -742,8 +742,12 @@ window.GamePhysics = (function () {
         return;
       }
 
-      // Human Free Kick Controls: Aim with movement keys, Shoot (Space/Enter) or Pass (E//)
-      const inp = inputs[fk.team] || { mx: 0, mz: 0 };
+      // Human Free Kick Controls: Aim with movement keys, Shoot (Space/Enter) or Pass (F//)
+      let inp = inputs[fk.team] || { mx: 0, mz: 0 };
+      if (state.slotToPlayerId && inputs && inputs.bySlot) {
+        const slotEntry = Object.entries(state.slotToPlayerId).find(([, pid]) => pid === kicker.id);
+        if (slotEntry && inputs.bySlot[slotEntry[0]]) inp = inputs.bySlot[slotEntry[0]];
+      }
       if (Math.hypot(inp.mx || 0, inp.mz || 0) > 0.15) {
         const targetAng = Math.atan2(inp.mz, inp.mx);
         let diff = targetAng - kicker.facing;
@@ -856,15 +860,33 @@ window.GamePhysics = (function () {
       p.diveTimer = Math.max(0, p.diveTimer - stepDt);
 
       let cmd = null;
-      const isTeamHuman = (p.team === 0) || (p.team === 1 && !state.redIsBot);
-      const isActive = state.activeIds[p.team] === p.id;
-
-      if (isTeamHuman && isActive) {
-        cmd = inputs[p.team] || { mx: 0, mz: 0, sprint: false, shootHeld: false, shootReleased: false, passPressed: false };
-      } else if (window.GameAI) {
-        cmd = window.GameAI.computeCommand(state, p, stepDt);
+      if (state.slotToPlayerId && inputs && inputs.bySlot) {
+        // Multi-player Online mode: each connected human slot controls their own dedicated player!
+        let ownerSlot = null;
+        for (const sKey in state.slotToPlayerId) {
+          if (state.slotToPlayerId[sKey] === p.id) {
+            ownerSlot = sKey;
+            break;
+          }
+        }
+        if (ownerSlot !== null && inputs.bySlot[ownerSlot]) {
+          cmd = inputs.bySlot[ownerSlot];
+        } else if (window.GameAI) {
+          cmd = window.GameAI.computeCommand(state, p, stepDt);
+        } else {
+          cmd = { mx: 0, mz: 0 };
+        }
       } else {
-        cmd = { mx: 0, mz: 0, sprint: false, shootHeld: false, shootReleased: false, passPressed: false };
+        const isTeamHuman = (p.team === 0) || (p.team === 1 && !state.redIsBot);
+        const isActive = state.activeIds[p.team] === p.id;
+
+        if (isTeamHuman && isActive) {
+          cmd = inputs[p.team] || { mx: 0, mz: 0, sprint: false, shootHeld: false, shootReleased: false, passPressed: false };
+        } else if (window.GameAI) {
+          cmd = window.GameAI.computeCommand(state, p, stepDt);
+        } else {
+          cmd = { mx: 0, mz: 0, sprint: false, shootHeld: false, shootReleased: false, passPressed: false };
+        }
       }
 
       applyPlayerCommand(state, p, cmd, stepDt, emitEvent);

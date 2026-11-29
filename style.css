@@ -594,6 +594,8 @@ body.sport-rugby .stat-red { color: #4ade80; }
 .menu-card {
   width: 100%;
   max-width: 680px;
+  max-height: 94vh;
+  overflow-y: auto;
   background: var(--bg-card);
   border: 1px solid rgba(255, 255, 255, 0.16);
   border-radius: 22px;
@@ -769,6 +771,167 @@ body.sport-rugby .stat-red { color: #4ade80; }
 }
 
 .online-status.ok { color: #4ade80; font-weight: 700; }
+
+/* Waiting Room Lobby Box (2v2 / 3v3 / 1v1) */
+.lobby-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(15, 23, 42, 0.88);
+  border: 1px solid rgba(56, 189, 248, 0.38);
+}
+
+.lobby-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+  flex-wrap: wrap;
+}
+
+.lobby-head-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.lobby-room-tag {
+  font-size: 12px;
+  font-weight: 800;
+  color: #cbd5e1;
+  background: rgba(2, 6, 23, 0.7);
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.lobby-room-tag strong {
+  color: #7dd3fc;
+  letter-spacing: 0.14em;
+  margin-left: 4px;
+}
+
+.lobby-format-tag {
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #facc15;
+  padding: 4px 8px;
+  border-radius: 8px;
+  background: rgba(250, 204, 21, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+}
+
+.lobby-count-badge {
+  font-size: 12px;
+  font-weight: 800;
+  color: #4ade80;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  padding: 4px 10px;
+  border-radius: 999px;
+}
+
+.lobby-teams {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.lobby-col {
+  background: rgba(2, 6, 23, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 10px;
+  padding: 8px 10px;
+}
+
+.lobby-col-title {
+  font-size: 11px;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  margin-bottom: 6px;
+  padding-bottom: 5px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+.lobby-col-title.team0 { color: #f87171; }
+.lobby-col-title.team1 { color: #f8fafc; }
+body.sport-rugby .lobby-col-title.team0 { color: #e2e8f0; }
+body.sport-rugby .lobby-col-title.team1 { color: #4ade80; }
+
+.lobby-slot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.lobby-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 7px;
+}
+
+.lobby-slot.filled {
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(74, 222, 128, 0.35);
+  color: #f8fafc;
+}
+
+.lobby-slot.filled.is-me {
+  background: rgba(56, 189, 248, 0.18);
+  border-color: rgba(56, 189, 248, 0.55);
+}
+
+.lobby-slot.empty {
+  background: rgba(30, 41, 59, 0.45);
+  border: 1px dashed rgba(148, 163, 184, 0.3);
+  color: #94a3b8;
+  font-weight: 600;
+}
+
+.lobby-slot-tag {
+  font-size: 10px;
+  font-weight: 800;
+  color: #7dd3fc;
+  letter-spacing: 0.05em;
+}
+
+.lobby-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.lobby-bots-btn {
+  padding: 11px 16px;
+  font-size: 14px;
+  flex: 1;
+}
+
+.lobby-guest-wait {
+  flex: 1;
+  font-size: 12px;
+  font-weight: 700;
+  color: #fde68a;
+  background: rgba(234, 179, 8, 0.12);
+  border: 1px solid rgba(250, 204, 21, 0.35);
+  padding: 9px 12px;
+  border-radius: 10px;
+  text-align: center;
+}
+
+.lobby-leave-btn {
+  padding: 10px 14px;
+  font-size: 12px;
+  border-color: rgba(244, 63, 94, 0.45);
+  color: #fecdd3;
+}
 
 /* Primary & Secondary Buttons */
 .btn-primary {

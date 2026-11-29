@@ -4,13 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>STRIKER 3D — Football &amp; Rugby League</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=18" />
   <!-- Three.js (r128) with fallback CDN -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
           onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';"></script>
-  <!-- PeerJS for cross-device WebRTC Online Room Codes (with fallback CDN) -->
-  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
-          onerror="this.onerror=null;this.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';"></script>
 </head>
 <body>
   <!-- 3D WebGL Stadium Canvas -->
@@ -176,8 +173,8 @@
         </button>
         <button class="mode-card" data-mode="online">
           <div class="mode-icon">🌐</div>
-          <div class="mode-name">2P Online / 2-Tab</div>
-          <div class="mode-desc" id="mode-desc-online">Host or Join a Room Code. Barcelona vs Real Madrid over P2P or 2 tabs.</div>
+          <div class="mode-name">Online Multiplayer</div>
+          <div class="mode-desc" id="mode-desc-online">Host or Join a Room Code (1v1 / 2v2 / 3v3). Wait for everyone or Start with Bots!</div>
         </button>
       </div>
 
@@ -191,11 +188,37 @@
           <span style="color:#64748b;font-size:12px;">OR</span>
           <input id="join-code-input" class="online-input" maxlength="8" placeholder="ROOM CODE" />
           <button id="btn-join-room" class="btn-secondary" style="background:#e2e8f0;border-color:#ffffff;color:#0f172a;">
-            Join as Real Madrid
+            Join Room
           </button>
         </div>
         <div id="online-status" class="online-status">
-          Click <strong>Host</strong> to create a Room Code, or enter a friend's code to join as Red Team.
+          Pick your Team Size below (1v1, 2v2, 3v3), then click <strong>Host</strong> or enter a Room Code to join the waiting lobby.
+        </div>
+
+        <!-- Live Waiting Room Lobby (for 1v1, 2v2, 3v3 Online) -->
+        <div id="lobby-box" class="lobby-box hidden">
+          <div class="lobby-head">
+            <div class="lobby-head-left">
+              <span class="lobby-room-tag">CODE <strong id="lobby-code-text">-----</strong></span>
+              <span id="lobby-format-tag" class="lobby-format-tag">2v2 FOOTBALL</span>
+            </div>
+            <span id="lobby-count-badge" class="lobby-count-badge">Waiting: 1 / 4</span>
+          </div>
+          <div class="lobby-teams">
+            <div class="lobby-col">
+              <div id="lobby-team0-title" class="lobby-col-title team0">BARCELONA</div>
+              <div id="lobby-team0-list" class="lobby-slot-list"></div>
+            </div>
+            <div class="lobby-col">
+              <div id="lobby-team1-title" class="lobby-col-title team1">REAL MADRID</div>
+              <div id="lobby-team1-list" class="lobby-slot-list"></div>
+            </div>
+          </div>
+          <div class="lobby-actions">
+            <button id="btn-start-with-bots" class="btn-primary lobby-bots-btn hidden">🤖 START WITH BOTS</button>
+            <div id="lobby-guest-wait" class="lobby-guest-wait hidden">⏳ Waiting for everyone to join (or Host to Start with Bots)...</div>
+            <button id="btn-leave-lobby" class="btn-secondary lobby-leave-btn">Leave</button>
+          </div>
         </div>
       </div>
 
@@ -313,13 +336,13 @@
   </div>
 
   <!-- Game Modules (Classic Scripts — works directly on file:// AND http://) -->
-  <script src="audio.js?v=17"></script>
-  <script src="renderer.js?v=17"></script>
-  <script src="ai.js?v=17"></script>
-  <script src="physics.js?v=17"></script>
-  <script src="rugby_ai.js?v=17"></script>
-  <script src="rugby_physics.js?v=17"></script>
-  <script src="network.js?v=17"></script>
-  <script src="game.js?v=17"></script>
+  <script src="audio.js?v=18"></script>
+  <script src="renderer.js?v=18"></script>
+  <script src="ai.js?v=18"></script>
+  <script src="physics.js?v=18"></script>
+  <script src="rugby_ai.js?v=18"></script>
+  <script src="rugby_physics.js?v=18"></script>
+  <script src="network.js?v=18"></script>
+  <script src="game.js?v=18"></script>
 </body>
 </html>
