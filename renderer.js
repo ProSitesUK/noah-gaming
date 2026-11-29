@@ -1330,6 +1330,24 @@ window.GameRenderer = (function () {
     }
   }
 
+  function spawnChopBurst(x, y, z) {
+    for (let i = 0; i < 12; i++) {
+      const col = i % 2 === 0 ? 0xfacc15 : 0x4ade80;
+      const ang = Math.random() * Math.PI * 2;
+      const spd = 2.5 + Math.random() * 4.2;
+      spawnParticle(
+        x, Math.max(0.15, y), z,
+        Math.cos(ang) * spd,
+        1.8 + Math.random() * 3.0,
+        Math.sin(ang) * spd,
+        col,
+        0.16,
+        0.38,
+        12
+      );
+    }
+  }
+
   // --- Lighting & Theme ---
   function setupLights() {
     lights.hemi = new THREE.HemisphereLight(0xdbeafe, 0x166534, 0.68);
@@ -1572,6 +1590,8 @@ window.GameRenderer = (function () {
       m.body.rotation.z = 0;
       m.leftArm.rotation.z = 0;
       m.rightArm.rotation.z = 0;
+      m.leftLeg.rotation.z = 0;
+      m.rightLeg.rotation.z = 0;
 
       if (p.tackleTimer > 0) {
         if (isRugby) {
@@ -1654,6 +1674,20 @@ window.GameRenderer = (function () {
           m.leftArm.rotation.x = -1.2;
           m.rightArm.rotation.x = -1.2;
         }
+      } else if (!isRugby && p.chopTimer > 0) {
+        // Iconic Cristiano Ronaldo Chop: crisp mini-hop + behind-the-heel crossed leg cut!
+        const prog = 1 - Math.min(1, p.chopTimer / 0.42);
+        const dir = p.chopDir || 1;
+        m.body.position.y = Math.sin(prog * Math.PI) * 0.44;
+        m.body.rotation.x = 0.22;
+        m.body.rotation.z = -dir * Math.sin(prog * Math.PI) * 0.36;
+        m.rightLeg.rotation.x = 0.65 * Math.sin(prog * Math.PI);
+        m.rightLeg.rotation.z = dir * 0.75 * Math.sin(prog * Math.PI);
+        m.leftLeg.rotation.x = -0.35 * Math.sin(prog * Math.PI);
+        m.leftArm.rotation.z = -0.7;
+        m.rightArm.rotation.z = 0.7;
+        m.leftArm.rotation.x = -0.5;
+        m.rightArm.rotation.x = -0.5;
       } else if ((state.phase === 'goal' || state.phase === 'try_celebration') && state.lastGoalTeam === p.team) {
         // Goal / Try celebration jump!
         const jump = Math.abs(Math.sin(timeSec * 8 + p.id)) * 0.85;
@@ -1690,6 +1724,10 @@ window.GameRenderer = (function () {
           const rCol = RAINBOW_COLORS[Math.floor(timeSec * 16) % RAINBOW_COLORS.length];
           m.ringMat.color.setHex(rCol);
           m.markerMat.color.setHex(rCol);
+        } else if (!isRugby && p.chopTimer > 0) {
+          // Electric gold flash ring during Ronaldo Chop!
+          m.ringMat.color.setHex(0xfacc15);
+          m.markerMat.color.setHex(0xfacc15);
         } else {
           const col = isRugby
             ? (p.team === 0 ? 0xe2e8f0 : (state.redIsBot ? 0xfacc15 : 0x4ade80))
@@ -1934,6 +1972,7 @@ window.GameRenderer = (function () {
     spawnGoalExplosion,
     spawnKickBurst,
     spawnTackleDust,
-    spawnRainbowBurst
+    spawnRainbowBurst,
+    spawnChopBurst
   };
 })();

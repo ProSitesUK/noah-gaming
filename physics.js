@@ -127,6 +127,9 @@ window.GamePhysics = (function () {
           tackleCooldown: 0,
           rainbowTimer: 0,
           rainbowCooldown: 0,
+          chopTimer: 0,
+          chopCooldown: 0,
+          chopDir: 1,
           stunTimer: 0,
           diveTimer: 0,
           diveDir: 0,
@@ -157,6 +160,9 @@ window.GamePhysics = (function () {
         tackleCooldown: 0,
         rainbowTimer: 0,
         rainbowCooldown: 0,
+        chopTimer: 0,
+        chopCooldown: 0,
+        chopDir: 1,
         stunTimer: 0,
         diveTimer: 0,
         diveDir: 0,
@@ -203,6 +209,8 @@ window.GamePhysics = (function () {
       p.tackleCooldown = 0;
       p.rainbowTimer = 0;
       p.rainbowCooldown = 0;
+      p.chopTimer = 0;
+      p.chopCooldown = 0;
       p.stunTimer = 0;
       p.diveTimer = 0;
     });
@@ -553,6 +561,74 @@ window.GamePhysics = (function () {
     return true;
   }
 
+  function executeRonaldoChop(state, p, emitEvent) {
+    if (p.role === 'gk' || p.chopCooldown > 0 || p.chopTimer > 0 || p.stunTimer > 0 || p.tackleTimer > 0) return false;
+    const b = state.ball;
+    const dist = Math.hypot(b.x - p.x, b.z - p.z);
+    if (dist > 2.45 || b.y > 2.2) return false;
+
+    // Pick smart cut side: cut away from closest opponent, or cut inside toward goal from the wing!
+    const fx = Math.cos(p.facing);
+    const fz = Math.sin(p.facing);
+    let side = 0;
+
+    let nearOpp = null;
+    let nearDist = 9.0;
+    state.players.forEach((o) => {
+      if (o.team === p.team) return;
+      const d = Math.hypot(o.x - p.x, o.z - p.z);
+      if (d < nearDist) {
+        nearDist = d;
+        nearOpp = o;
+      }
+    });
+
+    if (nearOpp) {
+      // Cross product of facing and vector to defender -> chop to the opposite side!
+      const cross = fx * (nearOpp.z - p.z) - fz * (nearOpp.x - p.x);
+      side = cross >= 0 ? -1 : 1;
+    } else if (Math.abs(p.z) > 6) {
+      // Cut sharply inside toward the middle/goal!
+      const toCenterZ = -p.z;
+      const cross = fx * toCenterZ;
+      side = cross >= 0 ? 1 : -1;
+    } else {
+      side = (p.chopDir || 1) * -1;
+    }
+
+    const cutAngle = p.facing + side * 1.12; // ~64° razor-sharp Ronaldo Chop cut!
+    const cx = Math.cos(cutAngle);
+    const cz = Math.sin(cutAngle);
+
+    p.chopTimer = 0.42;
+    p.chopCooldown = 1.2;
+    p.chopDir = side;
+    p.facing = cutAngle;
+    p.kickCooldown = 0.16;
+    p.stamina = Math.max(0, p.stamina - 0.11);
+
+    // Explosive lateral acceleration onto the cut path
+    p.vx = cx * 15.6;
+    p.vz = cz * 15.6;
+
+    // Tight behind-the-heel chop touch staying right in front of the player's new stride!
+    b.x = p.x + cx * 1.05;
+    b.z = p.z + cz * 1.05;
+    b.y = BALL_RADIUS + 0.12;
+    b.vx = cx * 15.2;
+    b.vz = cz * 15.2;
+    b.vy = 1.4;
+    b.spinY = side * 2.2;
+    b.ownerId = -1;
+    b.passTargetId = -1;
+    b.passTimer = 0;
+
+    state.lastTouchTeam = p.team;
+    state.lastTouchPlayerId = p.id;
+    emitEvent('chop', { x: p.x, y: 0.35, z: p.z, side });
+    return true;
+  }
+
   function step(state, dt, inputs, emitEvent) {
     emitEvent = emitEvent || function () {};
     const stepDt = Math.min(dt, 0.033);
@@ -697,6 +773,8 @@ window.GamePhysics = (function () {
       p.tackleCooldown = Math.max(0, p.tackleCooldown - stepDt);
       p.rainbowTimer = Math.max(0, (p.rainbowTimer || 0) - stepDt);
       p.rainbowCooldown = Math.max(0, (p.rainbowCooldown || 0) - stepDt);
+      p.chopTimer = Math.max(0, (p.chopTimer || 0) - stepDt);
+      p.chopCooldown = Math.max(0, (p.chopCooldown || 0) - stepDt);
       p.stunTimer = Math.max(0, p.stunTimer - stepDt);
       p.diveTimer = Math.max(0, p.diveTimer - stepDt);
 
@@ -821,9 +899,12 @@ window.GamePhysics = (function () {
       executeShot(state, p, cmd.aiShootPower, emitEvent);
     }
 
-    // Rainbow Flick (Left Click — untackleable overhead skill move!)
+    // Rainbow Flick (Left Click) & Ronaldo Chop (Key 1)
     if (cmd.rainbowPressed) {
       executeRainbowFlick(state, p, emitEvent);
+    }
+    if (cmd.chopPressed) {
+      executeRonaldoChop(state, p, emitEvent);
     }
 
     // Pass / Lob / Slide Tackle

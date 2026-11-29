@@ -286,6 +286,30 @@ window.GameAudio = (function () {
     });
   }
 
+  function playRonaldoChop() {
+    if (muted) return;
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime;
+    // Crisp tight boot snap + rapid directional turf cut
+    playKick(0.45);
+    const osc = c.createOscillator();
+    const gain = c.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(620, now);
+    osc.frequency.exponentialRampToValueAtTime(190, now + 0.11);
+    const filt = c.createBiquadFilter();
+    filt.type = 'bandpass';
+    filt.frequency.value = 1100;
+    gain.gain.setValueAtTime(0.12, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+    osc.connect(filt);
+    filt.connect(gain);
+    gain.connect(c.destination);
+    osc.start(now);
+    osc.stop(now + 0.13);
+  }
+
   return {
     ensureContext,
     setMuted,
@@ -297,6 +321,7 @@ window.GameAudio = (function () {
     playWhistle,
     playGoalRoar,
     playBeep,
-    playRainbowFlick
+    playRainbowFlick,
+    playRonaldoChop
   };
 })();

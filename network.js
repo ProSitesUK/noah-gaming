@@ -523,7 +523,9 @@ window.GameNetwork = (function () {
         +(pl.fendTimer || 0).toFixed(2),
         +(pl.floorTimer || 0).toFixed(2),
         pl.inScrum ? 1 : 0,
-        +(pl.rainbowTimer || 0).toFixed(2)
+        +(pl.rainbowTimer || 0).toFixed(2),
+        +(pl.chopTimer || 0).toFixed(2),
+        pl.chopDir || 1
       ])
     };
     sendRaw({ t: 'snap', d: snap });
@@ -605,6 +607,8 @@ window.GameNetwork = (function () {
         floorTimer: arr[16] || 0,
         inScrum: !!arr[17],
         rainbowTimer: arr[18] || 0,
+        chopTimer: arr[19] || 0,
+        chopDir: arr[20] || 1,
         stunTimer: 0, kickCooldown: 0, tackleCooldown: 0
       }));
     } else {
@@ -626,6 +630,8 @@ window.GameNetwork = (function () {
         pl.floorTimer = arr[16] || 0;
         pl.inScrum = !!arr[17];
         pl.rainbowTimer = arr[18] || 0;
+        pl.chopTimer = arr[19] || 0;
+        pl.chopDir = arr[20] || 1;
       }
     }
   }
