@@ -364,8 +364,10 @@ window.GamePhysics = (function () {
 
   function switchActivePlayer(state, team, preferClosest = true) {
     const outfield = state.players.filter((p) => p.team === team && p.role !== 'gk');
-    if (outfield.length <= 1) return;
+    if (outfield.length === 0) return;
     const curId = state.activeIds[team];
+    const curIsOutfield = outfield.some((p) => p.id === curId);
+    if (outfield.length === 1 && curIsOutfield) return;
     const b = state.ball;
 
     if (preferClosest) {
@@ -389,10 +391,12 @@ window.GamePhysics = (function () {
   }
 
   function findPassTarget(state, passer) {
-    const mates = state.players.filter((p) => p.team === passer.team && p.id !== passer.id && p.role !== 'gk');
+    // Allow passing to outfield teammates OR passing back to your own Goalkeeper!
+    const mates = state.players.filter((p) => p.team === passer.team && p.id !== passer.id);
     if (mates.length === 0) return null;
     const fx = Math.cos(passer.facing);
     const fz = Math.sin(passer.facing);
+    const isHumanPasser = (passer.team === 0 && !state.isMenuDemo) || (passer.team === 1 && !state.redIsBot);
 
     let best = null;
     let bestScore = -Infinity;
@@ -401,8 +405,12 @@ window.GamePhysics = (function () {
       const dz = m.z - passer.z;
       const dist = Math.hypot(dx, dz) || 1;
       const align = (dx * fx + dz * fz) / dist;
-      // Favor teammates ahead in facing direction and within crisp passing range
-      const score = align * 2.2 - Math.abs(dist - 16) * 0.05;
+      // Only target GK when explicitly aiming back toward your goalkeeper (align > 0.45)!
+      if (m.role === 'gk') {
+        if (!isHumanPasser || align < 0.45) return;
+      }
+      const gkAdjust = m.role === 'gk' ? -0.15 : 0.2;
+      const score = align * 2.2 - Math.abs(dist - 16) * 0.04 + gkAdjust;
       if (score > bestScore) {
         bestScore = score;
         best = m;
@@ -498,6 +506,11 @@ window.GamePhysics = (function () {
     p.kickAnim = 0.24;
     state.lastTouchTeam = p.team;
     state.lastTouchPlayerId = p.id;
+
+    // If the human just kicked/cleared with their Goalkeeper, automatically switch back to an outfield player!
+    if (p.role === 'gk' && state.activeIds[p.team] === p.id) {
+      switchActivePlayer(state, p.team, true);
+    }
 
     if (style === 'finesse' || style === 'trivela') {
       emitEvent(style, { x: b.x, y: b.y, z: b.z, power: pwr });
@@ -846,7 +859,7 @@ window.GamePhysics = (function () {
       const isTeamHuman = (p.team === 0) || (p.team === 1 && !state.redIsBot);
       const isActive = state.activeIds[p.team] === p.id;
 
-      if (isTeamHuman && isActive && p.role !== 'gk') {
+      if (isTeamHuman && isActive) {
         cmd = inputs[p.team] || { mx: 0, mz: 0, sprint: false, shootHeld: false, shootReleased: false, passPressed: false };
       } else if (window.GameAI) {
         cmd = window.GameAI.computeCommand(state, p, stepDt);
@@ -1102,7 +1115,21 @@ window.GamePhysics = (function () {
 
       if (dist < reach && b.y < maxH) {
         if (p.role === 'gk') {
-          // Goalkeeper save check: exact 50/50 chance per incoming shot!
+          const isHumanTeam = (p.team === 0 && !state.isMenuDemo) || (p.team === 1 && !state.redIsBot);
+          const isBackPassToGK = isHumanTeam && (b.passTargetId === p.id || (state.lastTouchTeam === p.team && b.ownerId === -1));
+          const isHumanControlledGK = isHumanTeam && state.activeIds[p.team] === p.id;
+
+          // If the ball was passed to your keeper (or you're currently controlling your keeper), let YOU dribble & play as the GK!
+          if (isBackPassToGK || isHumanControlledGK) {
+            const score = dist - (b.ownerId === p.id ? 0.25 : 0);
+            if (score < bestScore) {
+              bestScore = score;
+              closestClaimer = p;
+            }
+            continue;
+          }
+
+          // Otherwise: automatic AI Goalkeeper save check (exact 50/50 chance per incoming shot!)
           const ballSpd = Math.hypot(b.vx, b.vz);
           const clearDir = p.team === 0 ? 1 : -1;
           const isIncomingShot = (p.team === 0 && b.vx < -6) || (p.team === 1 && b.vx > 6);
@@ -1169,8 +1196,8 @@ window.GamePhysics = (function () {
       state.lastTouchTeam = p.team;
       state.lastTouchPlayerId = p.id;
 
-      // Auto-switch human team active player if an AI teammate picks up the ball!
-      if ((p.team === 0 || !state.redIsBot) && p.role !== 'gk') {
+      // Auto-switch human team active player when a teammate (or back-passed GK!) picks up the ball
+      if (p.team === 0 || !state.redIsBot) {
         state.activeIds[p.team] = p.id;
       }
 
