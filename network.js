@@ -13,8 +13,45 @@ window.GameNetwork = (function () {
   let handlers = {};
   let pingMs = 0;
   let pingInterval = null;
+  let connectTimeout = null;
   let localUsername = 'PLAYER';
   let remoteUsername = '';
+
+  // Reliable public STUN + TURN ICE servers so connections work across home/mobile/strict NAT routers!
+  const PEER_OPTIONS = {
+    debug: 1,
+    secure: true,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+        {
+          urls: 'turn:openrelay.metered.ca:80',
+          username: 'openrelayproject',
+          credential: 'openrelayproject'
+        },
+        {
+          urls: 'turn:openrelay.metered.ca:443',
+          username: 'openrelayproject',
+          credential: 'openrelayproject'
+        },
+        {
+          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+          username: 'openrelayproject',
+          credential: 'openrelayproject'
+        }
+      ]
+    }
+  };
+
+  function clearConnectTimeout() {
+    if (connectTimeout) {
+      clearTimeout(connectTimeout);
+      connectTimeout = null;
+    }
+  }
 
   function setUsername(name) {
     localUsername = String(name || 'PLAYER').trim().slice(0, 16) || 'PLAYER';
@@ -42,6 +79,7 @@ window.GameNetwork = (function () {
     connected = false;
     transport = 'none';
     role = 'none';
+    clearConnectTimeout();
     if (pingInterval) {
       clearInterval(pingInterval);
       pingInterval = null;
@@ -158,36 +196,51 @@ window.GameNetwork = (function () {
     // 2. Also open PeerJS WebRTC room for cross-device online play!
     if (typeof window.Peer !== 'undefined') {
       try {
-        peer = new window.Peer(ROOM_PREFIX + roomCode, { debug: 0 });
+        peer = new window.Peer(ROOM_PREFIX + roomCode, PEER_OPTIONS);
         peer.on('open', () => {
-          emitStatus('Room ready! Share code ' + roomCode + ' with Player 2.', false);
+          emitStatus('Online Room READY! Share code ' + roomCode + ' with Player 2.', false);
         });
         peer.on('connection', (c) => {
           if (connected) { c.close(); return; }
           conn = c;
           transport = 'peerjs';
-          conn.on('open', () => {
+          let opened = false;
+          const onOpen = () => {
+            if (opened) return;
+            opened = true;
             connected = true;
+            clearConnectTimeout();
             startPingLoop();
+            sendRaw({ t: 'welcome', name: localUsername });
             sendRaw({ t: 'profile', name: localUsername });
-            emitStatus('Player 2 joined online!', true);
+            emitStatus((remoteUsername || 'Player 2') + ' joined online!', true);
             if (handlers.onPeerConnected) handlers.onPeerConnected();
-          });
+          };
           conn.on('data', handleMessage);
+          conn.on('open', onOpen);
+          if (conn.open) onOpen();
           conn.on('close', () => {
             connected = false;
             emitStatus('Player 2 disconnected.', false);
             if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
           });
+          conn.on('error', (err) => {
+            if (!connected) emitStatus('Connection error: ' + (err && err.type ? err.type : 'failed'), false);
+          });
         });
-        peer.on('error', () => {
-          emitStatus('Local 2-Tab Room Ready (' + roomCode + ') — WebRTC signaling unavailable.', false);
+        peer.on('error', (err) => {
+          const kind = err && err.type ? err.type : 'network';
+          if (kind === 'unavailable-id') {
+            emitStatus('Room code already in use — click Host again for a fresh code!', false);
+          } else {
+            emitStatus('Online signaling error (' + kind + '). Local 2-Tab still works (' + roomCode + ').', false);
+          }
         });
       } catch (e) {
-        emitStatus('Local 2-Tab Room Ready (' + roomCode + ').', false);
+        emitStatus('Online PeerJS init failed — Local 2-Tab ready (' + roomCode + ').', false);
       }
     } else {
-      emitStatus('Local 2-Tab Room Ready (' + roomCode + '). Open another tab & join!', false);
+      emitStatus('PeerJS library did not load (check internet/adblocker). Local 2-Tab ready (' + roomCode + ').', false);
     }
 
     return roomCode;
@@ -201,7 +254,7 @@ window.GameNetwork = (function () {
       emitStatus('Please enter a valid Room Code.', false);
       return;
     }
-    emitStatus('Connecting to room ' + roomCode + '...', false);
+    emitStatus('Connecting to online server for room ' + roomCode + '...', false);
 
     // 1. Try BroadcastChannel immediately (same browser tab)
     if (typeof BroadcastChannel !== 'undefined') {
@@ -210,6 +263,7 @@ window.GameNetwork = (function () {
         if (!ev.data || ev.data.sender === role) return;
         if (!connected) {
           transport = 'bc';
+          clearConnectTimeout();
           startPingLoop();
         }
         handleMessage(ev.data.payload);
@@ -218,35 +272,67 @@ window.GameNetwork = (function () {
     }
 
     // 2. Try PeerJS WebRTC for remote host
-    if (typeof window.Peer !== 'undefined') {
-      try {
-        peer = new window.Peer(undefined, { debug: 0 });
-        peer.on('open', () => {
-          if (connected) return;
-          conn = peer.connect(ROOM_PREFIX + roomCode, { reliable: false });
-          conn.on('open', () => {
-            if (connected) return;
-            transport = 'peerjs';
-            connected = true;
-            startPingLoop();
-            sendRaw({ t: 'profile', name: localUsername });
-            emitStatus('Connected online to Host!', true);
-            if (handlers.onPeerConnected) handlers.onPeerConnected();
-          });
-          conn.on('data', handleMessage);
-          conn.on('close', () => {
-            connected = false;
-            emitStatus('Disconnected from Host.', false);
-            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
-          });
-          conn.on('error', () => {
-            if (!connected) emitStatus('Could not reach room ' + roomCode + '. Check code!', false);
-          });
+    if (typeof window.Peer === 'undefined') {
+      emitStatus('Online library failed to load (check internet/adblocker). Only same-browser 2-tab works.', false);
+      return;
+    }
+
+    try {
+      peer = new window.Peer(undefined, PEER_OPTIONS);
+
+      connectTimeout = setTimeout(() => {
+        if (!connected) {
+          emitStatus('Timed out reaching ' + roomCode + '. Make sure Host clicked Host first & stays on the page, then retry.', false);
+        }
+      }, 15000);
+
+      peer.on('open', () => {
+        if (connected) return;
+        emitStatus('Dialing Host room ' + roomCode + ' (establishing P2P tunnel)...', false);
+        conn = peer.connect(ROOM_PREFIX + roomCode, { reliable: true, serialization: 'json' });
+        let opened = false;
+        const onOpen = () => {
+          if (opened || connected) return;
+          opened = true;
+          transport = 'peerjs';
+          connected = true;
+          clearConnectTimeout();
+          startPingLoop();
+          sendRaw({ t: 'hello', name: localUsername });
+          sendRaw({ t: 'profile', name: localUsername });
+          emitStatus('Connected online to Host!', true);
+          if (handlers.onPeerConnected) handlers.onPeerConnected();
+        };
+        conn.on('data', handleMessage);
+        conn.on('open', onOpen);
+        if (conn.open) onOpen();
+        conn.on('close', () => {
+          connected = false;
+          emitStatus('Disconnected from Host.', false);
+          if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
         });
-        peer.on('error', () => {
-          if (!connected) emitStatus('Waiting on local channel for room ' + roomCode + '...', false);
+        conn.on('error', (err) => {
+          if (!connected) {
+            clearConnectTimeout();
+            emitStatus('Could not connect to room ' + roomCode + ' (' + (err && err.type ? err.type : 'failed') + ').', false);
+          }
         });
-      } catch (e) {}
+      });
+
+      peer.on('error', (err) => {
+        if (!connected) {
+          const kind = err && err.type ? err.type : 'network';
+          if (kind === 'peer-unavailable') {
+            clearConnectTimeout();
+            emitStatus('Room ' + roomCode + ' not found! Check the code & make sure Host clicked Host first.', false);
+          } else {
+            emitStatus('Connection error (' + kind + ') for room ' + roomCode + '. Try again.', false);
+          }
+        }
+      });
+    } catch (e) {
+      clearConnectTimeout();
+      emitStatus('Could not start online connection: ' + e.message, false);
     }
   }
 

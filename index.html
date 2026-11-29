@@ -8,8 +8,9 @@
   <!-- Three.js (r128) with fallback CDN -->
   <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
           onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';"></script>
-  <!-- Optional PeerJS for cross-device WebRTC Online Room Codes -->
-  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+  <!-- PeerJS for cross-device WebRTC Online Room Codes (with fallback CDN) -->
+  <script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"
+          onerror="this.onerror=null;this.src='https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';"></script>
 </head>
 <body>
   <!-- 3D WebGL Stadium Canvas -->
@@ -313,13 +314,13 @@
   </div>
 
   <!-- Game Modules (Classic Scripts — works directly on file:// AND http://) -->
-  <script src="audio.js?v=10"></script>
-  <script src="renderer.js?v=10"></script>
-  <script src="ai.js?v=10"></script>
-  <script src="physics.js?v=10"></script>
-  <script src="rugby_ai.js?v=10"></script>
-  <script src="rugby_physics.js?v=10"></script>
-  <script src="network.js?v=10"></script>
-  <script src="game.js?v=10"></script>
+  <script src="audio.js?v=11"></script>
+  <script src="renderer.js?v=11"></script>
+  <script src="ai.js?v=11"></script>
+  <script src="physics.js?v=11"></script>
+  <script src="rugby_ai.js?v=11"></script>
+  <script src="rugby_physics.js?v=11"></script>
+  <script src="network.js?v=11"></script>
+  <script src="game.js?v=11"></script>
 </body>
 </html>
