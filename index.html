@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STRIKER 3D — Football &amp; Rugby League</title>
+  <link rel="stylesheet" href="style.css" />
+  <!-- Three.js (r128) with fallback CDN -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"
+          onerror="this.onerror=null;this.src='https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js';"></script>
+  <!-- Optional PeerJS for cross-device WebRTC Online Room Codes -->
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" defer></script>
+</head>
+<body>
+  <!-- 3D WebGL Stadium Canvas -->
+  <div id="game-container"></div>
+
+  <!-- Split-Screen Divider Overlay -->
+  <div id="split-divider" class="hidden"></div>
+  <div id="split-tag-left" class="split-tag left hidden">BARCELONA (P1)</div>
+  <div id="split-tag-right" class="split-tag right hidden">REAL MADRID (P2)</div>
+
+  <!-- Live Match HUD -->
+  <div id="hud" class="hidden">
+    <div class="scoreboard-wrap">
+      <div class="scoreboard">
+        <div class="team-pill blue" id="hud-team0-pill">
+          <span class="team-badge" id="hud-blue-badge">P1</span>
+          <span id="hud-team0-name">BARCELONA</span>
+        </div>
+        <div class="score-box">
+          <span id="hud-score-blue">0</span>
+          <span class="score-sep">-</span>
+          <span id="hud-score-red">0</span>
+        </div>
+        <div class="team-pill red" id="hud-team1-pill">
+          <span id="hud-team1-name">REAL MADRID</span>
+          <span class="team-badge" id="hud-red-badge">BOT</span>
+        </div>
+      </div>
+      <div class="clock-bar" id="hud-clock-bar">
+        <span id="hud-clock">03:00</span>
+        <span id="tackle-pill" class="hidden">TACKLE 1 / 6</span>
+        <span id="net-pill" class="hidden">ONLINE • 12ms</span>
+      </div>
+    </div>
+
+    <div class="hud-actions-left">
+      <button id="btn-toggle-bot" class="hud-btn active-bot" title="Switch Red Team between Human P2 and AI Bot">
+        🤖 Red: BOT
+      </button>
+      <button id="btn-camera" class="hud-btn" title="Cycle 3D Camera (Key: V)">
+        🎥 Cam: Broadcast
+      </button>
+    </div>
+
+    <div class="hud-actions">
+      <button id="btn-flick-sport" class="hud-btn flick-btn" title="Flick between Football 3D and Rugby League 3D">
+        🏉 Rugby
+      </button>
+      <button id="btn-mute" class="hud-btn" title="Toggle Sound (Key: M)">
+        🔊
+      </button>
+      <button id="btn-pause" class="hud-btn" title="Pause Match (Key: Esc)">
+        ⏸ Menu
+      </button>
+    </div>
+
+    <div class="hud-bottom">
+      <div class="player-card blue">
+        <div class="pc-head">
+          <span style="color:#38bdf8;" id="p1-card-title">PLAYER 1 • BLUE #9</span>
+          <span id="p1-stamina-txt">100%</span>
+        </div>
+        <div class="pc-bar-track">
+          <div id="p1-stamina-bar" class="pc-bar-fill blue"></div>
+        </div>
+        <div class="pc-keys" id="p1-keys-hint">
+          <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move &nbsp;•&nbsp;
+          <kbd>Space</kbd> Shoot (Hold)<br />
+          <kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint
+        </div>
+      </div>
+
+      <canvas id="radar-canvas" width="204" height="126"></canvas>
+
+      <div class="player-card red">
+        <div class="pc-head">
+          <span id="p2-stamina-txt">100%</span>
+          <span style="color:#fb7185;" id="p2-card-title">AI BOT • RED #9</span>
+        </div>
+        <div class="pc-bar-track">
+          <div id="p2-stamina-bar" class="pc-bar-fill red"></div>
+        </div>
+        <div class="pc-keys" id="p2-keys-hint">
+          Controlled by Smart AI Bot<br />
+          Click <strong>Red: BOT</strong> above to switch to P2!
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Center Countdown / Goal Banner -->
+  <div id="center-banner" class="hidden"></div>
+  <!-- Rugby League Conversion Kick Meter -->
+  <div id="conversion-ui" class="hidden">
+    <div class="conv-title" id="conv-title">CONVERSION KICK (+2 PTS)</div>
+    <div class="conv-track">
+      <div class="conv-sweet" id="conv-sweet"></div>
+      <div class="conv-needle" id="conv-needle"></div>
+    </div>
+    <div class="conv-sub" id="conv-sub">Press SPACE / ENTER in the green zone!</div>
+  </div>
+  <div id="toast-msg" class="hidden"></div>
+
+  <!-- Mandatory Username Entry Screen (shown on page load) -->
+  <div id="username-screen" class="overlay-screen">
+    <div class="menu-card username-card">
+      <div class="username-badge-icon">⚽ 🏉</div>
+      <h1 class="username-heading">WELCOME TO STRIKER 3D</h1>
+      <p class="username-sub">Create your player name before stepping onto the pitch</p>
+
+      <form id="username-form" autocomplete="off">
+        <input
+          id="username-input"
+          class="username-input"
+          type="text"
+          maxlength="16"
+          placeholder="Enter your username..."
+          autofocus
+        />
+        <div id="username-error" class="username-error hidden">
+          Please enter a username (2–16 characters).
+        </div>
+        <button type="submit" id="btn-username-go" class="btn-primary">
+          ▶ ENTER STADIUM
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main Setup Menu Overlay -->
+  <div id="menu-screen" class="overlay-screen hidden">
+    <div class="menu-card">
+      <!-- Dual-Game Switcher Bar -->
+      <div class="sport-switcher">
+        <button class="sport-tab active" data-sport="football" id="tab-football">
+          ⚽ FOOTBALL 3D
+        </button>
+        <button class="sport-tab" data-sport="rugby" id="tab-rugby">
+          🏉 RUGBY LEAGUE 3D
+        </button>
+      </div>
+
+      <div class="logo-header">
+        <div class="logo-title">
+          <h1 id="menu-title">STRIKER 3D</h1>
+          <p id="menu-subtitle">El Clásico 3D Football — Barcelona (Red) vs Real Madrid (White)</p>
+        </div>
+        <div style="display:flex;gap:8px;align-items:center;">
+          <button id="btn-edit-username" class="btn-secondary user-chip" title="Change Username">👤 Player</button>
+          <button id="btn-theme-toggle" class="btn-secondary">🌙 Night Stadium</button>
+        </div>
+      </div>
+
+      <div class="mode-grid">
+        <button class="mode-card selected" data-mode="bot">
+          <div class="mode-icon">🤖</div>
+          <div class="mode-name">1P vs AI Bot</div>
+          <div class="mode-desc" id="mode-desc-bot">You control Barcelona (Red). Smart Bot commands Real Madrid (White).</div>
+        </button>
+        <button class="mode-card" data-mode="local2p">
+          <div class="mode-icon">🎮</div>
+          <div class="mode-name">2P Local Match</div>
+          <div class="mode-desc" id="mode-desc-local">Player 1 (Barcelona) vs Player 2 (Real Madrid) on one PC or gamepads.</div>
+        </button>
+        <button class="mode-card" data-mode="online">
+          <div class="mode-icon">🌐</div>
+          <div class="mode-name">2P Online / 2-Tab</div>
+          <div class="mode-desc" id="mode-desc-online">Host or Join a Room Code. Barcelona vs Real Madrid over P2P or 2 tabs.</div>
+        </button>
+      </div>
+
+      <!-- Online Lobby Panel (shown when Online mode is selected) -->
+      <div id="online-panel" class="hidden">
+        <div class="online-row" style="margin-bottom:10px;">
+          <button id="btn-host-room" class="btn-secondary" style="background:#dc2626;border-color:#f87171;">
+            Host as Barcelona
+          </button>
+          <span id="host-code-display" class="room-badge hidden">-----</span>
+          <span style="color:#64748b;font-size:12px;">OR</span>
+          <input id="join-code-input" class="online-input" maxlength="8" placeholder="ROOM CODE" />
+          <button id="btn-join-room" class="btn-secondary" style="background:#e2e8f0;border-color:#ffffff;color:#0f172a;">
+            Join as Real Madrid
+          </button>
+        </div>
+        <div id="online-status" class="online-status">
+          Click <strong>Host</strong> to create a Room Code, or enter a friend's code to join as Red Team.
+        </div>
+      </div>
+
+      <div class="options-grid">
+        <div class="opt-group">
+          <label id="opt-format-label">Team Size (+ Auto Goalkeepers)</label>
+          <div class="pill-row" data-opt="format" id="opt-format-row">
+            <button class="pill-btn" data-val="1">1v1</button>
+            <button class="pill-btn active" data-val="2">2v2</button>
+            <button class="pill-btn" data-val="3">3v3</button>
+          </div>
+        </div>
+
+        <div class="opt-group">
+          <label>Bot Difficulty</label>
+          <div class="pill-row" data-opt="difficulty">
+            <button class="pill-btn" data-val="easy">Easy</button>
+            <button class="pill-btn active" data-val="normal">Normal</button>
+            <button class="pill-btn" data-val="pro">Pro</button>
+          </div>
+        </div>
+
+        <div class="opt-group">
+          <label>Match Format</label>
+          <div class="pill-row" data-opt="duration">
+            <button class="pill-btn" data-val="120">2 Min</button>
+            <button class="pill-btn active" data-val="180">3 Min</button>
+            <button class="pill-btn" data-val="goals5" id="opt-limit-btn">First to 5</button>
+          </div>
+        </div>
+
+        <div class="opt-group">
+          <label>Camera View</label>
+          <div class="pill-row" data-opt="camera">
+            <button class="pill-btn active" data-val="broadcast">Broadcast</button>
+            <button class="pill-btn" data-val="action">Action 3D</button>
+            <button class="pill-btn" data-val="split">Split 2P</button>
+          </div>
+        </div>
+      </div>
+
+      <button id="btn-kickoff" class="btn-primary">⚽ KICKOFF MATCH</button>
+
+      <div class="controls-strip" id="menu-controls-strip">
+        <div>
+          <strong style="color:#38bdf8;">Player 1 (Blue):</strong> WASD Move • Space Shoot • F Pass • E Tackle • Q Switch • LShift Sprint
+        </div>
+        <div>
+          <strong style="color:#fb7185;">Player 2 (Red):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • RShift Switch • RCtrl Sprint
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Pause Menu Overlay -->
+  <div id="pause-screen" class="overlay-screen hidden">
+    <div class="menu-card stats-card">
+      <h2 style="font-size:28px;font-weight:900;margin-bottom:8px;">MATCH PAUSED</h2>
+      <p style="color:#94a3b8;font-size:13px;margin-bottom:18px;">
+        Switch Team 2 between a Human Player and AI Bot anytime!
+      </p>
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <button id="btn-resume" class="btn-primary">▶ RESUME MATCH</button>
+        <button id="btn-pause-flick" class="btn-secondary" style="border-color:rgba(250,204,21,0.55);color:#fef08a;">
+          🔄 Switch Game: Football 3D ⇄ Rugby League 3D
+        </button>
+        <button id="btn-pause-toggle-bot" class="btn-secondary">Toggle Opponent: Human P2 ↔ AI Bot</button>
+        <button id="btn-pause-camera" class="btn-secondary">Switch Camera View (Broadcast / Action / Split-Screen)</button>
+        <button id="btn-restart" class="btn-secondary">🔄 Restart Match</button>
+        <button id="btn-quit-menu" class="btn-secondary" style="border-color:rgba(244,63,94,0.45);color:#fecdd3;">
+          🏠 Back to Main Menu
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Full-Time Summary Overlay -->
+  <div id="gameover-screen" class="overlay-screen hidden">
+    <div class="menu-card stats-card">
+      <div id="winner-headline" style="font-size:30px;font-weight:900;letter-spacing:0.06em;">BLUE FC WINS!</div>
+      <div id="winner-sub" style="color:#94a3b8;font-size:13px;margin-top:4px;">FULL TIME</div>
+
+      <div class="final-score-line">
+        <span style="color:#38bdf8;" id="ft-score-blue">0</span>
+        <span style="color:#475569;font-size:28px;">-</span>
+        <span style="color:#fb7185;" id="ft-score-red">0</span>
+      </div>
+
+      <div class="stat-row">
+        <span class="stat-blue" id="st-shots-blue">0</span>
+        <span class="stat-label" id="st-label-1">Shots</span>
+        <span class="stat-red" id="st-shots-red">0</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-blue" id="st-poss-blue">50%</span>
+        <span class="stat-label">Possession</span>
+        <span class="stat-red" id="st-poss-red">50%</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-blue" id="st-tackles-blue">0</span>
+        <span class="stat-label">Tackles</span>
+        <span class="stat-red" id="st-tackles-red">0</span>
+      </div>
+      <div class="stat-row">
+        <span class="stat-blue" id="st-saves-blue">0</span>
+        <span class="stat-label" id="st-label-4">GK Saves</span>
+        <span class="stat-red" id="st-saves-red">0</span>
+      </div>
+
+      <div class="btn-row">
+        <button id="btn-rematch" class="btn-primary">⚽ REMATCH</button>
+        <button id="btn-ft-menu" class="btn-secondary" style="min-width:130px;">Main Menu</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game Modules (Classic Scripts — works directly on file:// AND http://) -->
+  <script src="audio.js?v=9"></script>
+  <script src="renderer.js?v=9"></script>
+  <script src="ai.js?v=9"></script>
+  <script src="physics.js?v=9"></script>
+  <script src="rugby_ai.js?v=9"></script>
+  <script src="rugby_physics.js?v=9"></script>
+  <script src="network.js?v=9"></script>
+  <script src="game.js?v=9"></script>
+</body>
+</html>
