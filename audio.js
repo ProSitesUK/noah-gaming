@@ -263,6 +263,29 @@ window.GameAudio = (function () {
     osc.stop(now + 0.13);
   }
 
+  function playRainbowFlick() {
+    if (muted) return;
+    const c = ensureContext();
+    if (!c) return;
+    const now = c.currentTime;
+    // Crisp heel flick + rising rainbow chime arpeggio
+    playKick(0.5);
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, idx) => {
+      const osc = c.createOscillator();
+      const gain = c.createGain();
+      osc.type = 'triangle';
+      const t = now + idx * 0.045;
+      osc.frequency.setValueAtTime(freq, t);
+      gain.gain.setValueAtTime(0.001, t);
+      gain.gain.linearRampToValueAtTime(0.09, t + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.18);
+      osc.connect(gain);
+      gain.connect(c.destination);
+      osc.start(t);
+      osc.stop(t + 0.19);
+    });
+  }
+
   return {
     ensureContext,
     setMuted,
@@ -273,6 +296,7 @@ window.GameAudio = (function () {
     playTackle,
     playWhistle,
     playGoalRoar,
-    playBeep
+    playBeep,
+    playRainbowFlick
   };
 })();

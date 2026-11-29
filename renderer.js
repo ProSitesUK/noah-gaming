@@ -1311,6 +1311,25 @@ window.GameRenderer = (function () {
     }
   }
 
+  const RAINBOW_COLORS = [0xff3b30, 0xff9500, 0xfacc15, 0x22c55e, 0x38bdf8, 0xa855f7];
+
+  function spawnRainbowBurst(x, y, z) {
+    for (let i = 0; i < 18; i++) {
+      const col = RAINBOW_COLORS[i % RAINBOW_COLORS.length];
+      const ang = (i / 18) * Math.PI * 2;
+      spawnParticle(
+        x, y, z,
+        Math.cos(ang) * 3.8,
+        3.0 + Math.random() * 4.5,
+        Math.sin(ang) * 3.8,
+        col,
+        0.2,
+        0.55,
+        8
+      );
+    }
+  }
+
   // --- Lighting & Theme ---
   function setupLights() {
     lights.hemi = new THREE.HemisphereLight(0xdbeafe, 0x166534, 0.68);
@@ -1488,9 +1507,27 @@ window.GameRenderer = (function () {
     ballShadow.scale.set(isRugby ? heightFactor * 1.25 : heightFactor, heightFactor, 1);
     ballShadow.material.opacity = 0.42 * heightFactor;
 
-    // Power shot glowing trail
+    // Rainbow Flick vibrant multi-color arc trail + Power shot glowing trail
     const totalSpd = Math.hypot(b.vx, b.vy, b.vz);
-    if (totalSpd > 26 && state.phase === 'playing') {
+    if (!isRugby && b.rainbowTrail > 0 && state.phase === 'playing') {
+      trailTimer += dt;
+      if (trailTimer > 0.016) {
+        trailTimer = 0;
+        const rCol = RAINBOW_COLORS[Math.floor(timeSec * 24) % RAINBOW_COLORS.length];
+        spawnParticle(
+          b.x + (Math.random() - 0.5) * 0.16,
+          b.y + (Math.random() - 0.5) * 0.16,
+          b.z + (Math.random() - 0.5) * 0.16,
+          -b.vx * 0.04,
+          0.4,
+          -b.vz * 0.04,
+          rCol,
+          0.26,
+          0.42,
+          0.5
+        );
+      }
+    } else if (totalSpd > 26 && state.phase === 'playing') {
       trailTimer += dt;
       if (trailTimer > 0.018) {
         trailTimer = 0;
@@ -1596,6 +1633,27 @@ window.GameRenderer = (function () {
         m.rightArm.rotation.x = -2.6;
         m.leftLeg.rotation.x = 0.4;
         m.rightLeg.rotation.x = 0.4;
+      } else if (!isRugby && p.rainbowTimer > 0) {
+        // Stylish Rainbow Flick: back-heel flick -> agile invulnerable vault hop!
+        if (p.rainbowTimer > 0.42) {
+          const flickAmt = (p.rainbowTimer - 0.42) / 0.30;
+          m.body.position.y = 0.14;
+          m.body.rotation.x = 0.34 * flickAmt;
+          m.rightLeg.rotation.x = 1.45 * flickAmt; // Back-heel kick up behind!
+          m.leftLeg.rotation.x = -0.35;
+          m.leftArm.rotation.x = -0.7;
+          m.rightArm.rotation.x = -0.7;
+          m.leftArm.rotation.z = -0.55;
+          m.rightArm.rotation.z = 0.55;
+        } else {
+          const hopProg = 1 - (p.rainbowTimer / 0.42);
+          m.body.position.y = Math.sin(hopProg * Math.PI) * 0.62;
+          m.body.rotation.x = 0.18;
+          m.leftLeg.rotation.x = -0.55;
+          m.rightLeg.rotation.x = 0.55;
+          m.leftArm.rotation.x = -1.2;
+          m.rightArm.rotation.x = -1.2;
+        }
       } else if ((state.phase === 'goal' || state.phase === 'try_celebration') && state.lastGoalTeam === p.team) {
         // Goal / Try celebration jump!
         const jump = Math.abs(Math.sin(timeSec * 8 + p.id)) * 0.85;
@@ -1627,11 +1685,18 @@ window.GameRenderer = (function () {
       m.marker.visible = isControlled;
 
       if (isControlled) {
-        const col = isRugby
-          ? (p.team === 0 ? 0xe2e8f0 : (state.redIsBot ? 0xfacc15 : 0x4ade80))
-          : (p.team === 0 ? 0xef4444 : 0xffffff);
-        m.ringMat.color.setHex(col);
-        m.markerMat.color.setHex(col);
+        if (!isRugby && p.rainbowTimer > 0) {
+          // Glowing rainbow invulnerability aura while untackleable!
+          const rCol = RAINBOW_COLORS[Math.floor(timeSec * 16) % RAINBOW_COLORS.length];
+          m.ringMat.color.setHex(rCol);
+          m.markerMat.color.setHex(rCol);
+        } else {
+          const col = isRugby
+            ? (p.team === 0 ? 0xe2e8f0 : (state.redIsBot ? 0xfacc15 : 0x4ade80))
+            : (p.team === 0 ? 0xef4444 : 0xffffff);
+          m.ringMat.color.setHex(col);
+          m.markerMat.color.setHex(col);
+        }
         m.marker.position.y = 2.75 + Math.sin(timeSec * 7) * 0.14;
 
         // Floating 3D username above active player's head during matches
@@ -1868,6 +1933,7 @@ window.GameRenderer = (function () {
     getCameraMode,
     spawnGoalExplosion,
     spawnKickBurst,
-    spawnTackleDust
+    spawnTackleDust,
+    spawnRainbowBurst
   };
 })();

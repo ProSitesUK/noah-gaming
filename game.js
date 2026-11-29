@@ -29,11 +29,12 @@
   let playerUsername = '';
   let remoteUsername = '';
 
-  // Keyboard tracking
+  // Keyboard & Mouse tracking
   const keysDown = new Set();
+  let pendingLeftClick = false;
   const prevActions = {
     p1Shoot: false, p1Pass: false, p1Tackle: false, p1Switch: false,
-    p2Shoot: false, p2Pass: false, p2Tackle: false, p2Switch: false
+    p2Shoot: false, p2Pass: false, p2Tackle: false, p2Switch: false, p2Rainbow: false
   };
 
   let lastTime = performance.now();
@@ -230,8 +231,8 @@
       el.btnJoin.textContent = 'Join as Real Madrid';
       el.btnJoin.style.background = '#e2e8f0'; el.btnJoin.style.borderColor = '#ffffff'; el.btnJoin.style.color = '#0f172a';
       el.menuControlsStrip.innerHTML =
-        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • F Pass • E Tackle • Q Switch • LShift Sprint</div>' +
-        '<div><strong style="color:#ffffff;">Player 2 (Real Madrid):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • RShift Switch • RCtrl Sprint</div>';
+        '<div><strong style="color:#f87171;">Player 1 (Barcelona):</strong> WASD Move • Space Shoot • F Pass • E Tackle • L-Click Rainbow Flick • Q Switch • LShift Sprint</div>' +
+        '<div><strong style="color:#ffffff;">Player 2 (Real Madrid):</strong> Arrows Move • Enter Shoot • / Pass/Tackle • ; Rainbow Flick • RShift Switch • RCtrl Sprint</div>';
     }
 
     // Rebind dynamically rebuilt format pills
@@ -246,7 +247,7 @@
         '<kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Dive Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Fend/Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint';
     } else {
       el.p1KeysHint.innerHTML =
-        '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Shoot (Hold)<br />' +
+        '<kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> Move &nbsp;•&nbsp; <kbd>Space</kbd> Shoot &nbsp;•&nbsp; <kbd>L-Click</kbd> 🌈 Flick<br />' +
         '<kbd>F</kbd> Pass &nbsp;•&nbsp; <kbd>E</kbd> Tackle &nbsp;•&nbsp; <kbd>Q</kbd> Switch &nbsp;•&nbsp; <kbd>LShift</kbd> Sprint';
     }
 
@@ -715,6 +716,14 @@
 
     window.addEventListener('blur', () => {
       keysDown.clear();
+      pendingLeftClick = false;
+    });
+
+    // Left Click on the 3D stadium pitch triggers Rainbow Flick in Football mode!
+    el.container.addEventListener('mousedown', (e) => {
+      if (e.button === 0 && appMode === 'playing' && matchState && matchState.sport !== 'rugby') {
+        pendingLeftClick = true;
+      }
     });
   }
 
@@ -777,8 +786,10 @@
         shootReleased: prevActions.p2Shoot && !shootNow,
         passPressed: !prevActions.p2Pass && passNow,
         tacklePressed: isRugby ? (!prevActions.p2Tackle && tackleNow) : undefined,
+        rainbowPressed: !isRugby && pendingLeftClick,
         switchPressed: !prevActions.p2Switch && swNow
       };
+      pendingLeftClick = false;
       prevActions.p2Shoot = shootNow;
       prevActions.p2Pass = passNow;
       prevActions.p2Tackle = tackleNow;
@@ -813,8 +824,10 @@
       shootReleased: prevActions.p1Shoot && !p1ShootNow,
       passPressed: !prevActions.p1Pass && p1PassNow,
       tacklePressed: isRugby ? (!prevActions.p1Tackle && p1TackleNow) : undefined,
+      rainbowPressed: !isRugby && pendingLeftClick,
       switchPressed: !prevActions.p1Switch && p1SwNow
     };
+    pendingLeftClick = false;
     prevActions.p1Shoot = p1ShootNow;
     prevActions.p1Pass = p1PassNow;
     prevActions.p1Tackle = p1TackleNow;
@@ -825,6 +838,7 @@
       remoteP2Input.shootReleased = false;
       remoteP2Input.passPressed = false;
       remoteP2Input.tacklePressed = false;
+      remoteP2Input.rainbowPressed = false;
       remoteP2Input.switchPressed = false;
       return [inp1, r];
     }
@@ -841,6 +855,7 @@
     }
     const p2ShootNow = keysDown.has('Enter') || keysDown.has('Numpad0') || keysDown.has('Period') || (gp2 && gp2.shoot);
     const p2PassNow = keysDown.has('Slash') || keysDown.has('Comma') || keysDown.has('Numpad1') || (gp2 && gp2.pass);
+    const p2RainbowNow = !isRugby && (keysDown.has('Semicolon') || keysDown.has('Numpad2'));
     const p2SwNow = keysDown.has('ShiftRight') || keysDown.has('KeyL') || (gp2 && gp2.sw);
     const p2Sprint = keysDown.has('ControlRight') || keysDown.has('NumpadEnter') || (gp2 && gp2.sprint);
 
@@ -850,10 +865,12 @@
       shootHeld: p2ShootNow,
       shootReleased: prevActions.p2Shoot && !p2ShootNow,
       passPressed: !prevActions.p2Pass && p2PassNow,
+      rainbowPressed: !prevActions.p2Rainbow && p2RainbowNow,
       switchPressed: !prevActions.p2Switch && p2SwNow
     };
     prevActions.p2Shoot = p2ShootNow;
     prevActions.p2Pass = p2PassNow;
+    prevActions.p2Rainbow = p2RainbowNow;
     prevActions.p2Switch = p2SwNow;
 
     return [inp1, inp2];
@@ -868,6 +885,9 @@
     if (name === 'kick') {
       window.GameAudio.playKick(payload.power || 0.6);
       window.GameRenderer.spawnKickBurst(payload.x, payload.y, payload.z, payload.power || 0.6);
+    } else if (name === 'rainbow') {
+      window.GameAudio.playRainbowFlick();
+      window.GameRenderer.spawnRainbowBurst(payload.x, payload.y, payload.z);
     } else if (name === 'tackle') {
       window.GameAudio.playTackle();
       window.GameRenderer.spawnTackleDust(payload.x, payload.z);
@@ -1254,7 +1274,7 @@
 
         if (onlineRole === 'client') {
           netSendAccum += dt;
-          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].switchPressed) {
+          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].rainbowPressed || inputs[1].switchPressed) {
             netSendAccum = 0;
             window.GameNetwork.sendInput(inputs[1]);
           }

@@ -48,7 +48,8 @@ window.GamePhysics = (function () {
         spinY: 0,
         ownerId: -1,
         passTargetId: -1,
-        passTimer: 0
+        passTimer: 0,
+        rainbowTrail: 0
       },
       players: [],
       referee: {
@@ -124,6 +125,8 @@ window.GamePhysics = (function () {
           kickAnim: 0,
           tackleTimer: 0,
           tackleCooldown: 0,
+          rainbowTimer: 0,
+          rainbowCooldown: 0,
           stunTimer: 0,
           diveTimer: 0,
           diveDir: 0,
@@ -152,6 +155,8 @@ window.GamePhysics = (function () {
         kickAnim: 0,
         tackleTimer: 0,
         tackleCooldown: 0,
+        rainbowTimer: 0,
+        rainbowCooldown: 0,
         stunTimer: 0,
         diveTimer: 0,
         diveDir: 0,
@@ -196,6 +201,8 @@ window.GamePhysics = (function () {
       p.kickAnim = 0;
       p.tackleTimer = 0;
       p.tackleCooldown = 0;
+      p.rainbowTimer = 0;
+      p.rainbowCooldown = 0;
       p.stunTimer = 0;
       p.diveTimer = 0;
     });
@@ -508,6 +515,44 @@ window.GamePhysics = (function () {
     return true;
   }
 
+  function executeRainbowFlick(state, p, emitEvent) {
+    if (p.role === 'gk' || p.rainbowCooldown > 0 || p.rainbowTimer > 0 || p.stunTimer > 0 || p.tackleTimer > 0) return false;
+    const b = state.ball;
+    const dist = Math.hypot(b.x - p.x, b.z - p.z);
+    if (dist > 2.55 || b.y > 2.3) return false;
+
+    const dirX = Math.cos(p.facing);
+    const dirZ = Math.sin(p.facing);
+
+    // Untackleable invulnerability window while flicking over defenders!
+    p.rainbowTimer = 0.72;
+    p.rainbowCooldown = 1.8;
+    p.kickCooldown = 0.34;
+    p.stamina = Math.max(0, p.stamina - 0.14);
+
+    // Agile forward burst through/over incoming defenders
+    p.vx = dirX * 14.0;
+    p.vz = dirZ * 14.0;
+
+    // Flick the ball high up and over the player's own head in a rainbow arc ahead!
+    b.x = p.x - dirX * 0.2;
+    b.z = p.z - dirZ * 0.2;
+    b.y = 0.92;
+    b.vx = dirX * 13.8;
+    b.vz = dirZ * 13.8;
+    b.vy = 11.4;
+    b.spinY = 0;
+    b.ownerId = -1;
+    b.passTargetId = -1;
+    b.passTimer = 0;
+    b.rainbowTrail = 0.85;
+
+    state.lastTouchTeam = p.team;
+    state.lastTouchPlayerId = p.id;
+    emitEvent('rainbow', { x: p.x, y: 1.2, z: p.z });
+    return true;
+  }
+
   function step(state, dt, inputs, emitEvent) {
     emitEvent = emitEvent || function () {};
     const stepDt = Math.min(dt, 0.033);
@@ -645,10 +690,13 @@ window.GamePhysics = (function () {
     });
 
     // Update each player (Human or AI)
+    state.ball.rainbowTrail = Math.max(0, (state.ball.rainbowTrail || 0) - stepDt);
     state.players.forEach((p) => {
       p.kickCooldown = Math.max(0, p.kickCooldown - stepDt);
       p.kickAnim = Math.max(0, p.kickAnim - stepDt);
       p.tackleCooldown = Math.max(0, p.tackleCooldown - stepDt);
+      p.rainbowTimer = Math.max(0, (p.rainbowTimer || 0) - stepDt);
+      p.rainbowCooldown = Math.max(0, (p.rainbowCooldown || 0) - stepDt);
       p.stunTimer = Math.max(0, p.stunTimer - stepDt);
       p.diveTimer = Math.max(0, p.diveTimer - stepDt);
 
@@ -773,6 +821,11 @@ window.GamePhysics = (function () {
       executeShot(state, p, cmd.aiShootPower, emitEvent);
     }
 
+    // Rainbow Flick (Left Click — untackleable overhead skill move!)
+    if (cmd.rainbowPressed) {
+      executeRainbowFlick(state, p, emitEvent);
+    }
+
     // Pass / Lob / Slide Tackle
     if (cmd.passPressed) {
       const b = state.ball;
@@ -843,6 +896,11 @@ window.GamePhysics = (function () {
             }
 
             if (tackler && victim) {
+              // Rainbow Flick invulnerability: opponents CANNOT tackle you during a Rainbow Flick!
+              if (victim.rainbowTimer > 0) {
+                continue;
+              }
+
               // Referee Foul Check: Slide tackle from behind -> Free Kick to opponent!
               if (!state.isMenuDemo && victim.role !== 'gk' && isTackleFromBehind(tackler, victim, dist)) {
                 setupFreeKick(state, victim.team, victim.x, victim.z, tackler, victim, emitEvent);

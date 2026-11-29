@@ -506,7 +506,8 @@ window.GameNetwork = (function () {
       b: [
         +state.ball.x.toFixed(2), +state.ball.y.toFixed(2), +state.ball.z.toFixed(2),
         +state.ball.vx.toFixed(2), +state.ball.vy.toFixed(2), +state.ball.vz.toFixed(2),
-        state.ball.ownerId
+        state.ball.ownerId,
+        +(state.ball.rainbowTrail || 0).toFixed(2)
       ],
       p: state.players.map((pl) => [
         pl.id, pl.team, pl.role, pl.number,
@@ -521,7 +522,8 @@ window.GameNetwork = (function () {
         pl.diveDir,
         +(pl.fendTimer || 0).toFixed(2),
         +(pl.floorTimer || 0).toFixed(2),
-        pl.inScrum ? 1 : 0
+        pl.inScrum ? 1 : 0,
+        +(pl.rainbowTimer || 0).toFixed(2)
       ])
     };
     sendRaw({ t: 'snap', d: snap });
@@ -585,6 +587,7 @@ window.GameNetwork = (function () {
     state.ball.x = b[0]; state.ball.y = b[1]; state.ball.z = b[2];
     state.ball.vx = b[3]; state.ball.vy = b[4]; state.ball.vz = b[5];
     state.ball.ownerId = b[6];
+    state.ball.rainbowTrail = b[7] || 0;
 
     // Sync player list if format or sport changed
     const needsRebuild = state.players.length !== snap.p.length ||
@@ -601,6 +604,7 @@ window.GameNetwork = (function () {
         fendTimer: arr[15] || 0,
         floorTimer: arr[16] || 0,
         inScrum: !!arr[17],
+        rainbowTimer: arr[18] || 0,
         stunTimer: 0, kickCooldown: 0, tackleCooldown: 0
       }));
     } else {
@@ -621,6 +625,7 @@ window.GameNetwork = (function () {
         pl.fendTimer = arr[15] || 0;
         pl.floorTimer = arr[16] || 0;
         pl.inScrum = !!arr[17];
+        pl.rainbowTimer = arr[18] || 0;
       }
     }
   }
