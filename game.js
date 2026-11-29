@@ -1281,6 +1281,12 @@
       }
 
       const localTeam = onlineRole === 'client' ? 1 : 0;
+      const myTag = playerUsername || 'P1';
+      const oppTag = remoteUsername || (onlineRole === 'client' ? 'HOST' : 'P2');
+      matchState.playerLabels = [
+        onlineRole === 'client' ? oppTag : myTag,
+        matchState.redIsBot ? 'BOT' : (onlineRole === 'client' ? myTag : (onlineRole === 'host' ? oppTag : 'P2'))
+      ];
       window.GameRenderer.render(matchState, dt, localTeam, timeSec);
     }
 

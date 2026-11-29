@@ -27,6 +27,7 @@ window.GameRenderer = (function () {
   let rugbyGoalsGroup = null;
   let currentSport = 'football'; // 'football' | 'rugby'
   let playerMeshes = new Map();
+  let nameplateCache = new Map();
   let refereeMesh = null;
   let goalNets = { left: null, right: null };
   let netShake = { left: 0, right: 0 };
@@ -434,6 +435,61 @@ window.GameRenderer = (function () {
     ctx.fillText(String(number), 128, 138);
 
     return new THREE.CanvasTexture(canvas);
+  }
+
+  function getNameplateTexture(label, team, isRugby) {
+    const text = String(label || '').trim().slice(0, 16);
+    const key = text + '|' + team + '|' + (isRugby ? 'r' : 'f');
+    if (nameplateCache.has(key)) return nameplateCache.get(key);
+
+    const canvas = document.createElement('canvas');
+    canvas.width = 512;
+    canvas.height = 128;
+    const ctx = canvas.getContext('2d');
+
+    ctx.clearRect(0, 0, 512, 128);
+
+    const borderCol = isRugby
+      ? (team === 0 ? '#e2e8f0' : '#4ade80')
+      : (team === 0 ? '#f87171' : '#ffffff');
+
+    // Measure text to size the pill neatly
+    ctx.font = '900 54px "Segoe UI", system-ui, sans-serif';
+    const textW = Math.min(440, Math.max(150, ctx.measureText(text).width + 68));
+    const px = (512 - textW) / 2;
+    const py = 18;
+    const ph = 88;
+    const rad = 44;
+
+    // Rounded pill background
+    ctx.beginPath();
+    ctx.moveTo(px + rad, py);
+    ctx.lineTo(px + textW - rad, py);
+    ctx.quadraticCurveTo(px + textW, py, px + textW, py + rad);
+    ctx.lineTo(px + textW, py + ph - rad);
+    ctx.quadraticCurveTo(px + textW, py + ph, px + textW - rad, py + ph);
+    ctx.lineTo(px + rad, py + ph);
+    ctx.quadraticCurveTo(px, py + ph, px, py + ph - rad);
+    ctx.lineTo(px, py + rad);
+    ctx.quadraticCurveTo(px, py, px + rad, py);
+    ctx.closePath();
+
+    ctx.fillStyle = 'rgba(9, 14, 28, 0.86)';
+    ctx.fill();
+    ctx.lineWidth = 7;
+    ctx.strokeStyle = borderCol;
+    ctx.stroke();
+
+    // Crisp player name text
+    ctx.fillStyle = '#ffffff';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 256, py + ph / 2 + 2, 420);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.anisotropy = 4;
+    nameplateCache.set(key, tex);
+    return tex;
   }
 
   // --- Build Stadium ---
@@ -1115,6 +1171,17 @@ window.GameRenderer = (function () {
     marker.position.y = 2.75;
     root.add(marker);
 
+    // Floating 3D Username Nameplate Sprite (always faces active camera!)
+    const nameMat = new THREE.SpriteMaterial({
+      transparent: true,
+      depthTest: false
+    });
+    const nameSprite = new THREE.Sprite(nameMat);
+    nameSprite.position.set(0, 3.45, 0);
+    nameSprite.scale.set(3.2, 0.8, 1);
+    nameSprite.visible = false;
+    root.add(nameSprite);
+
     // Shot charge ring / arc (visible when charging kick)
     const chargeBg = new THREE.Mesh(
       new THREE.PlaneGeometry(1.5, 0.22),
@@ -1145,6 +1212,9 @@ window.GameRenderer = (function () {
       arrow,
       marker,
       markerMat,
+      nameSprite,
+      nameMat,
+      lastNameKey: '',
       chargeBg,
       chargeFill,
       walkPhase: Math.random() * 6
@@ -1563,6 +1633,23 @@ window.GameRenderer = (function () {
         m.ringMat.color.setHex(col);
         m.markerMat.color.setHex(col);
         m.marker.position.y = 2.75 + Math.sin(timeSec * 7) * 0.14;
+
+        // Floating 3D username above active player's head during matches
+        const label = state.playerLabels && state.playerLabels[p.team];
+        if (!state.isMenuDemo && label) {
+          const nk = label + '|' + p.team + '|' + (isRugby ? 'r' : 'f');
+          if (m.lastNameKey !== nk) {
+            m.lastNameKey = nk;
+            m.nameMat.map = getNameplateTexture(label, p.team, isRugby);
+            m.nameMat.needsUpdate = true;
+          }
+          m.nameSprite.position.y = 3.42 + Math.sin(timeSec * 7) * 0.10;
+          m.nameSprite.visible = true;
+        } else {
+          m.nameSprite.visible = false;
+        }
+      } else {
+        m.nameSprite.visible = false;
       }
 
       // Shot charge bar above player
