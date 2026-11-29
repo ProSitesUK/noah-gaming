@@ -1,14 +1,15 @@
 // ============================================================================
-// STRIKER 3D - Online P2P (PeerJS WebRTC) + Same-Browser (BroadcastChannel)
+// STRIKER 3D - Ploi WebSocket Server (/ws) + PeerJS WebRTC + BroadcastChannel
 // ============================================================================
 window.GameNetwork = (function () {
   const ROOM_PREFIX = 'striker3d-room-';
   let role = 'none'; // 'none' | 'host' | 'client'
   let roomCode = '';
+  let ws = null;
   let peer = null;
   let conn = null;
   let bc = null;
-  let transport = 'none'; // 'peerjs' | 'bc'
+  let transport = 'none'; // 'ws' | 'peerjs' | 'bc'
   let connected = false;
   let handlers = {};
   let pingMs = 0;
@@ -75,6 +76,13 @@ window.GameNetwork = (function () {
     if (handlers.onStatus) handlers.onStatus(msg, !!isConnected);
   }
 
+  function getWebSocketUrl() {
+    if (typeof WebSocket === 'undefined' || !window.location) return null;
+    if (window.location.protocol !== 'https:' && window.location.protocol !== 'http:') return null;
+    const proto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+    return proto + window.location.host + '/ws';
+  }
+
   function disconnect() {
     connected = false;
     transport = 'none';
@@ -83,6 +91,10 @@ window.GameNetwork = (function () {
     if (pingInterval) {
       clearInterval(pingInterval);
       pingInterval = null;
+    }
+    if (ws) {
+      try { ws.onclose = null; ws.onerror = null; ws.close(); } catch (e) {}
+      ws = null;
     }
     if (conn) {
       try { conn.close(); } catch (e) {}
@@ -160,7 +172,9 @@ window.GameNetwork = (function () {
   }
 
   function sendRaw(obj) {
-    if (transport === 'peerjs' && conn && conn.open) {
+    if (transport === 'ws' && ws && ws.readyState === 1) {
+      try { ws.send(JSON.stringify(obj)); } catch (e) {}
+    } else if (transport === 'peerjs' && conn && conn.open) {
       try { conn.send(obj); } catch (e) {}
     } else if (transport === 'bc' && bc) {
       try { bc.postMessage({ sender: role, payload: obj }); } catch (e) {}
@@ -187,18 +201,75 @@ window.GameNetwork = (function () {
         if (!ev.data || ev.data.sender === role) return;
         if (!connected && ev.data.payload && ev.data.payload.t === 'hello') {
           transport = 'bc';
+          clearConnectTimeout();
           startPingLoop();
         }
         handleMessage(ev.data.payload);
       };
     }
 
-    // 2. Also open PeerJS WebRTC room for cross-device online play!
+    // 2. Try Ploi / Server WebSocket Relay (/ws) FIRST — 100% firewall/NAT-proof!
+    const wsUrl = getWebSocketUrl();
+    if (wsUrl) {
+      let wsOpened = false;
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+          wsOpened = true;
+          transport = 'ws';
+          ws.send(JSON.stringify({ t: 'ws_host', room: roomCode, name: localUsername }));
+        };
+        ws.onmessage = (ev) => {
+          let data;
+          try { data = JSON.parse(ev.data); } catch (e) { return; }
+          if (data.t === 'ws_hosted') {
+            transport = 'ws';
+            emitStatus('Online Room READY (Server)! Share code ' + roomCode + ' with Player 2.', false);
+            return;
+          }
+          if (data.t === 'ws_error') {
+            emitStatus(data.msg || 'Server error creating room.', false);
+            return;
+          }
+          if (data.t === 'hello') {
+            transport = 'ws';
+            clearConnectTimeout();
+            startPingLoop();
+          }
+          handleMessage(data);
+        };
+        ws.onerror = () => {
+          if (!wsOpened && role === 'host') {
+            try { ws.close(); } catch (e) {}
+            ws = null;
+            startPeerHostFallback();
+          }
+        };
+        ws.onclose = () => {
+          if (wsOpened && connected && transport === 'ws') {
+            connected = false;
+            emitStatus('Disconnected from game server.', false);
+            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
+          }
+        };
+      } catch (e) {
+        startPeerHostFallback();
+      }
+    } else {
+      startPeerHostFallback();
+    }
+
+    return roomCode;
+  }
+
+  function startPeerHostFallback() {
+    if (role !== 'host') return;
+    // Fallback: PeerJS WebRTC for static hosts without /ws backend
     if (typeof window.Peer !== 'undefined') {
       try {
         peer = new window.Peer(ROOM_PREFIX + roomCode, PEER_OPTIONS);
         peer.on('open', () => {
-          emitStatus('Online Room READY! Share code ' + roomCode + ' with Player 2.', false);
+          emitStatus('Online Room READY (P2P)! Share code ' + roomCode + ' with Player 2.', false);
         });
         peer.on('connection', (c) => {
           if (connected) { c.close(); return; }
@@ -240,10 +311,8 @@ window.GameNetwork = (function () {
         emitStatus('Online PeerJS init failed — Local 2-Tab ready (' + roomCode + ').', false);
       }
     } else {
-      emitStatus('PeerJS library did not load (check internet/adblocker). Local 2-Tab ready (' + roomCode + ').', false);
+      emitStatus('Local 2-Tab ready (' + roomCode + ').', false);
     }
-
-    return roomCode;
   }
 
   function joinRoom(code) {
@@ -254,7 +323,7 @@ window.GameNetwork = (function () {
       emitStatus('Please enter a valid Room Code.', false);
       return;
     }
-    emitStatus('Connecting to online server for room ' + roomCode + '...', false);
+    emitStatus('Connecting to room ' + roomCode + '...', false);
 
     // 1. Try BroadcastChannel immediately (same browser tab)
     if (typeof BroadcastChannel !== 'undefined') {
@@ -271,9 +340,58 @@ window.GameNetwork = (function () {
       bc.postMessage({ sender: role, payload: { t: 'hello', name: localUsername } });
     }
 
-    // 2. Try PeerJS WebRTC for remote host
+    // 2. Try Ploi / Server WebSocket Relay (/ws) FIRST — instant & firewall-proof!
+    const wsUrl = getWebSocketUrl();
+    if (wsUrl) {
+      let wsOpened = false;
+      try {
+        ws = new WebSocket(wsUrl);
+        ws.onopen = () => {
+          wsOpened = true;
+          transport = 'ws';
+          ws.send(JSON.stringify({ t: 'ws_join', room: roomCode, name: localUsername }));
+        };
+        ws.onmessage = (ev) => {
+          let data;
+          try { data = JSON.parse(ev.data); } catch (e) { return; }
+          if (data.t === 'ws_error') {
+            clearConnectTimeout();
+            emitStatus(data.msg || 'Could not join room ' + roomCode, false);
+            return;
+          }
+          if (data.t === 'welcome') {
+            transport = 'ws';
+            clearConnectTimeout();
+            startPingLoop();
+          }
+          handleMessage(data);
+        };
+        ws.onerror = () => {
+          if (!wsOpened && !connected && role === 'client') {
+            try { ws.close(); } catch (e) {}
+            ws = null;
+            startPeerJoinFallback();
+          }
+        };
+        ws.onclose = () => {
+          if (wsOpened && connected && transport === 'ws') {
+            connected = false;
+            emitStatus('Disconnected from game server.', false);
+            if (handlers.onPeerDisconnected) handlers.onPeerDisconnected();
+          }
+        };
+      } catch (e) {
+        startPeerJoinFallback();
+      }
+    } else {
+      startPeerJoinFallback();
+    }
+  }
+
+  function startPeerJoinFallback() {
+    if (role !== 'client' || connected) return;
     if (typeof window.Peer === 'undefined') {
-      emitStatus('Online library failed to load (check internet/adblocker). Only same-browser 2-tab works.', false);
+      emitStatus('No WebSocket server found on /ws and PeerJS unavailable.', false);
       return;
     }
 
@@ -288,7 +406,7 @@ window.GameNetwork = (function () {
 
       peer.on('open', () => {
         if (connected) return;
-        emitStatus('Dialing Host room ' + roomCode + ' (establishing P2P tunnel)...', false);
+        emitStatus('Dialing Host room ' + roomCode + ' (P2P fallback)...', false);
         conn = peer.connect(ROOM_PREFIX + roomCode, { reliable: true, serialization: 'json' });
         let opened = false;
         const onOpen = () => {

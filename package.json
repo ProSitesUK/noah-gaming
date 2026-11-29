@@ -1,0 +1,12 @@
+{
+  "name": "striker3d-multiplayer-server",
+  "version": "1.0.0",
+  "description": "Lightweight WebSocket room relay server for Striker 3D Football & Rugby League on Ploi",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
