@@ -16,8 +16,9 @@ const HOST = '127.0.0.1';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 const COOKIE_NAME = 'striker_admin_sid';
 const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+const PUBLIC_DIR = path.join(__dirname, 'public');
 
-// Safe static files allowed to be served when testing locally on :3001
+// Safe static files allowed to be served from ./public when testing locally on :3001
 const PUBLIC_STATIC_FILES = new Set([
   'index.html', 'style.css', 'game.js', 'renderer.js', 'physics.js', 'ai.js',
   'rugby_physics.js', 'rugby_ai.js', 'audio.js', 'network.js', 'tracker.js',
@@ -735,7 +736,7 @@ async function handleHttpRequest(req, res) {
   }
 
   if (fileName) {
-    const fullPath = path.join(__dirname, fileName);
+    const fullPath = path.join(PUBLIC_DIR, fileName);
     if (fs.existsSync(fullPath)) {
       const ext = path.extname(fileName).toLowerCase();
       res.writeHead(200, {

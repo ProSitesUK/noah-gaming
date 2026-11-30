@@ -17,6 +17,10 @@ node server.js
 
 ## 2. Going Live on Ploi (`https://games.elliot.house`) with MySQL / MariaDB
 
+### Step 0 — Set Web Directory to `/public` (Keeps `.env` & Backend Private!)
+1. In **Ploi**, open your site (`games.elliot.house`) → **Settings** → set **Web Directory** to **`/public`** (so Nginx points to `/home/ploi/games.elliot.house/public`).
+2. Because `.env`, `server.js`, `db.js`, and `package.json` live one folder above `/public`, nobody can ever download your `.env` or server code!
+
 ### Step A — Create a Database in Ploi
 1. In **Ploi**, open your server → **Databases** → create a new MySQL/MariaDB database (e.g., `striker3d`) and a user/password.
 
