@@ -1426,8 +1426,95 @@ window.GameRenderer = (function () {
     buildStadium();
     buildBall();
     buildReferee();
+    buildPenaltyTarget();
 
     window.addEventListener('resize', handleResize);
+  }
+
+  let penaltyTargetGroup = null;
+  let penaltyRingMat = null;
+  let penRaycaster = null;
+
+  function buildPenaltyTarget() {
+    penRaycaster = new THREE.Raycaster();
+    penaltyTargetGroup = new THREE.Group();
+
+    // Translucent glow interior
+    const fillGeo = new THREE.CircleGeometry(0.45, 32);
+    const fillMat = new THREE.MeshBasicMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.24,
+      side: THREE.DoubleSide,
+      depthTest: false
+    });
+    const fillMesh = new THREE.Mesh(fillGeo, fillMat);
+    fillMesh.renderOrder = 998;
+    penaltyTargetGroup.add(fillMesh);
+
+    // Crisp outer target ring
+    const ringGeo = new THREE.RingGeometry(0.44, 0.59, 36);
+    penaltyRingMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.96,
+      side: THREE.DoubleSide,
+      depthTest: false
+    });
+    const ringMesh = new THREE.Mesh(ringGeo, penaltyRingMat);
+    ringMesh.renderOrder = 999;
+    penaltyTargetGroup.add(ringMesh);
+
+    // Center bullseye dot
+    const dotGeo = new THREE.CircleGeometry(0.11, 20);
+    const dotMat = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      side: THREE.DoubleSide,
+      depthTest: false
+    });
+    const dotMesh = new THREE.Mesh(dotGeo, dotMat);
+    dotMesh.renderOrder = 1000;
+    penaltyTargetGroup.add(dotMesh);
+
+    // 4 subtle crosshair ticks
+    const tickMat = new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, depthTest: false });
+    [
+      [0, 0.68, 0.06, 0.2],
+      [0, -0.68, 0.06, 0.2],
+      [0.68, 0, 0.2, 0.06],
+      [-0.68, 0, 0.2, 0.06]
+    ].forEach(([tx, ty, tw, th]) => {
+      const tm = new THREE.Mesh(new THREE.PlaneGeometry(tw, th), tickMat);
+      tm.position.set(tx, ty, 0);
+      tm.renderOrder = 1000;
+      penaltyTargetGroup.add(tm);
+    });
+
+    penaltyTargetGroup.rotation.y = Math.PI / 2;
+    penaltyTargetGroup.visible = false;
+    scene.add(penaltyTargetGroup);
+  }
+
+  function projectMouseToGoalPlane(clientX, clientY, goalX) {
+    if (!renderer || !camMain || !penRaycaster) return null;
+    const rect = renderer.domElement.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    camMain.updateMatrixWorld();
+    penRaycaster.setFromCamera(ndc, camMain);
+    const ray = penRaycaster.ray;
+    if (Math.abs(ray.direction.x) < 0.0001) return null;
+    const t = (goalX - ray.origin.x) / ray.direction.x;
+    if (t <= 0) return null;
+    const hitY = ray.origin.y + ray.direction.y * t;
+    const hitZ = ray.origin.z + ray.direction.z * t;
+    return {
+      y: Math.max(0.45, Math.min(GOAL_HEIGHT - 0.35, hitY)),
+      z: Math.max(-(GOAL_HALF_Z - 0.45), Math.min(GOAL_HALF_Z - 0.45, hitZ))
+    };
   }
 
   function handleResize() {
@@ -1608,13 +1695,121 @@ window.GameRenderer = (function () {
       // Reset body pose
       m.body.position.y = 0;
       m.body.rotation.x = 0;
+      m.body.rotation.y = 0;
       m.body.rotation.z = 0;
       m.leftArm.rotation.z = 0;
       m.rightArm.rotation.z = 0;
       m.leftLeg.rotation.z = 0;
       m.rightLeg.rotation.z = 0;
 
-      if (p.tackleTimer > 0) {
+      const cel = !isRugby && state.phase === 'goal' && state.celebration && state.celebration.active ? state.celebration : null;
+      if (cel && p.id === cel.scorerId) {
+        // Scorer Corner-Flag Celebration Animation!
+        if (!cel.arrived) {
+          // Joyful sprint to the corner flag: Airplane wings or double fist-pump!
+          m.walkPhase += dt * 7.5;
+          const runSwing = Math.sin(m.walkPhase) * 1.0;
+          m.leftLeg.rotation.x = runSwing;
+          m.rightLeg.rotation.x = -runSwing;
+          m.body.position.y = Math.abs(Math.sin(m.walkPhase)) * 0.16;
+          m.body.rotation.x = 0.14;
+          if (cel.style === 1) {
+            // Double fist-pump sprint!
+            m.leftArm.rotation.x = -2.55 + Math.sin(timeSec * 15) * 0.35;
+            m.rightArm.rotation.x = -2.55 - Math.sin(timeSec * 15) * 0.35;
+            m.leftArm.rotation.z = 0.35;
+            m.rightArm.rotation.z = -0.35;
+          } else {
+            // Iconic Airplane / Arms-Out sprint to the corner flag!
+            m.leftArm.rotation.x = -0.25;
+            m.rightArm.rotation.x = -0.25;
+            m.leftArm.rotation.z = 1.32 + Math.sin(timeSec * 10) * 0.12;
+            m.rightArm.rotation.z = -1.32 - Math.sin(timeSec * 10) * 0.12;
+            m.body.rotation.z = Math.sin(timeSec * 8) * 0.12;
+          }
+          // Golden celebration sparkles trailing behind the scorer!
+          if (Math.random() < 0.45) {
+            spawnParticle(
+              p.x + (Math.random() - 0.5) * 0.5,
+              0.7 + Math.random() * 0.9,
+              p.z + (Math.random() - 0.5) * 0.5,
+              (Math.random() - 0.5) * 2.2,
+              1.6 + Math.random() * 2.4,
+              (Math.random() - 0.5) * 2.2,
+              Math.random() < 0.5 ? 0xfacc15 : (p.team === 0 ? 0xef4444 : 0xffffff),
+              0.14,
+              0.42,
+              6
+            );
+          }
+        } else {
+          const tDone = Math.max(0, (cel.timer || 0) - (cel.arriveTime || 0));
+          if (cel.style === 0) {
+            // Iconic Corner-Flag Knee Slide!
+            m.body.position.y = -0.44;
+            m.body.rotation.x = -0.36;
+            m.leftLeg.rotation.x = 1.25;
+            m.rightLeg.rotation.x = 1.25;
+            m.leftArm.rotation.x = -2.45;
+            m.rightArm.rotation.x = -2.45;
+            m.leftArm.rotation.z = 0.48;
+            m.rightArm.rotation.z = -0.48;
+            if (tDone < 0.85 && Math.random() < 0.65) {
+              spawnParticle(
+                p.x + (Math.random() - 0.5) * 0.4, 0.14, p.z + (Math.random() - 0.5) * 0.4,
+                -p.vx * 0.25 + (Math.random() - 0.5) * 2, 1.5 + Math.random() * 2, -p.vz * 0.25 + (Math.random() - 0.5) * 2,
+                0x4ade80, 0.14, 0.35, 10
+              );
+            }
+          } else if (cel.style === 1) {
+            // Iconic SIUUU Leap & Mid-Air Spin at the Corner Flag!
+            const jumpPhase = Math.min(1, tDone / 0.62);
+            const jumpY = Math.sin(jumpPhase * Math.PI) * 1.15;
+            m.body.position.y = jumpY;
+            m.body.rotation.y = jumpPhase * Math.PI;
+            if (jumpPhase < 0.95) {
+              m.leftArm.rotation.x = -2.6;
+              m.rightArm.rotation.x = -2.6;
+              m.leftLeg.rotation.x = -0.35;
+              m.rightLeg.rotation.x = 0.35;
+            } else {
+              // Wide power landing stance!
+              m.leftArm.rotation.x = 0.25;
+              m.rightArm.rotation.x = 0.25;
+              m.leftArm.rotation.z = 0.95;
+              m.rightArm.rotation.z = -0.95;
+              m.leftLeg.rotation.z = 0.35;
+              m.rightLeg.rotation.z = -0.35;
+            }
+          } else {
+            // Victory Corner-Flag Hops & Fist Pumps!
+            const hop = Math.abs(Math.sin(tDone * 8.5));
+            m.body.position.y = hop * 0.62;
+            m.leftArm.rotation.x = -2.85 + hop * 0.3;
+            m.rightArm.rotation.x = -2.85 + hop * 0.3;
+            m.leftArm.rotation.z = 0.35;
+            m.rightArm.rotation.z = -0.35;
+            m.leftLeg.rotation.x = hop * 0.3;
+            m.rightLeg.rotation.x = -hop * 0.3;
+          }
+        }
+      } else if (cel && p.team === cel.team && p.role !== 'gk') {
+        // Teammates running to the corner flag cheering with arms raised!
+        m.leftLeg.rotation.x = swing;
+        m.rightLeg.rotation.x = -swing;
+        m.leftArm.rotation.x = -2.5 + Math.sin(timeSec * 12 + p.id) * 0.25;
+        m.rightArm.rotation.x = -2.5 - Math.sin(timeSec * 12 + p.id) * 0.25;
+        m.leftArm.rotation.z = 0.3;
+        m.rightArm.rotation.z = -0.3;
+        m.body.position.y = Math.abs(Math.sin(timeSec * 9 + p.id)) * 0.14;
+      } else if (cel && p.team !== cel.team && p.role !== 'gk') {
+        // Conceding opponents slump slightly in disbelief
+        m.body.rotation.x = 0.22;
+        m.leftArm.rotation.x = 0.15;
+        m.rightArm.rotation.x = 0.15;
+        m.leftLeg.rotation.x = 0;
+        m.rightLeg.rotation.x = 0;
+      } else if (p.tackleTimer > 0) {
         if (isRugby) {
           // Head-first airborne Rugby League Dive Tackle (wrapping arms forward!)
           const diveProg = 1 - Math.min(1, p.tackleTimer / 0.36);
@@ -1820,6 +2015,27 @@ window.GameRenderer = (function () {
       }
     }
 
+    // 2c. Update 3D Penalty Aiming Circle right inside the goal mouth!
+    if (penaltyTargetGroup) {
+      const pen = state.penalty;
+      const showAim = !isRugby && state.phase === 'penalty' && pen && !pen.kicked;
+      penaltyTargetGroup.visible = showAim;
+      if (showAim) {
+        const atkDir = pen.team === 0 ? 1 : -1;
+        const gx = pen.goalX !== undefined ? pen.goalX : (atkDir * PITCH_HALF_X);
+        penaltyTargetGroup.position.set(
+          gx - atkDir * 0.14,
+          pen.aimY !== undefined ? pen.aimY : 1.65,
+          pen.aimZ !== undefined ? pen.aimZ : 0
+        );
+        const pulse = 1 + Math.sin(timeSec * 10) * 0.08;
+        penaltyTargetGroup.scale.set(pulse, pulse, 1);
+        if (penaltyRingMat) {
+          penaltyRingMat.color.setHex(pen.readyTimer > 0 ? 0x38bdf8 : 0xfacc15);
+        }
+      }
+    }
+
     // 3. Animate Net Ripple, Corner Flags, Crowd & Ad Boards
     ['left', 'right'].forEach((side) => {
       if (netShake[side] > 0) {
@@ -1896,7 +2112,7 @@ window.GameRenderer = (function () {
     const p1 = state.players.find((p) => p.id === state.activeIds[0]) || state.players[0];
     const p2 = state.players.find((p) => p.id === state.activeIds[1]) || state.players[1] || p1;
 
-    if (cameraMode === 'split') {
+    if (cameraMode === 'split' && state.phase !== 'penalty') {
       renderer.setScissorTest(true);
 
       // Left viewport: Blue Team (P1) looking toward +X
@@ -1929,7 +2145,15 @@ window.GameRenderer = (function () {
       renderer.setViewport(0, 0, w, h);
 
       let targetPos, targetLook;
-      if (state.phase === 'scrum') {
+      if (!isRugby && state.phase === 'penalty' && state.penalty) {
+        // Dramatic behind-the-spot Penalty Kick camera looking right into the goal mouth!
+        const pen = state.penalty;
+        const atkDir = pen.team === 0 ? 1 : -1;
+        const spX = pen.spotX !== undefined ? pen.spotX : (atkDir * 32.35);
+        const gX = pen.goalX !== undefined ? pen.goalX : (atkDir * PITCH_HALF_X);
+        targetPos = new THREE.Vector3(spX - atkDir * 10.6, 4.1, 0);
+        targetLook = new THREE.Vector3(gX, 1.85, 0);
+      } else if (state.phase === 'scrum') {
         // Tight broadcast angle framing both teams packed down in the 3D Scrum!
         const sxm = state.scrumX || 0;
         const szm = state.scrumZ || 0;
@@ -1947,10 +2171,28 @@ window.GameRenderer = (function () {
         targetPos = new THREE.Vector3(teeX - (dx / len) * 11.5, 5.4, teeZ - (dz / len) * 11.5);
         targetLook = new THREE.Vector3(postX, 4.4, 0);
       } else if (state.phase === 'goal' || state.phase === 'try_celebration') {
-        // Dramatic zoom toward scoring goal / try zone celebration
-        const gx = state.lastGoalTeam === 0 ? (isRugby ? 37 : PITCH_HALF_X - 6) : (isRugby ? -37 : -PITCH_HALF_X + 6);
-        targetPos = new THREE.Vector3(gx * 0.76, 15, 22);
-        targetLook = new THREE.Vector3(gx, 2, b.z * 0.4);
+        // Follow the scorer running to the corner flag in Football mode!
+        const cel = !isRugby && state.celebration && state.celebration.active ? state.celebration : null;
+        const scorer = cel ? state.players.find((p) => p.id === cel.scorerId) : null;
+        if (cel && scorer) {
+          const atkDir = cel.team === 0 ? 1 : -1;
+          const zOff = cel.flagZ >= 0 ? -9.5 : 9.5;
+          targetPos = new THREE.Vector3(
+            Math.max(-36, Math.min(36, scorer.x - atkDir * 8.2)),
+            5.2,
+            Math.max(-22, Math.min(22, scorer.z + zOff))
+          );
+          targetLook = new THREE.Vector3(
+            scorer.x * 0.78 + cel.flagX * 0.22,
+            1.35,
+            scorer.z * 0.78 + cel.flagZ * 0.22
+          );
+        } else {
+          // Dramatic zoom toward scoring goal / try zone celebration
+          const gx = state.lastGoalTeam === 0 ? (isRugby ? 37 : PITCH_HALF_X - 6) : (isRugby ? -37 : -PITCH_HALF_X + 6);
+          targetPos = new THREE.Vector3(gx * 0.76, 15, 22);
+          targetLook = new THREE.Vector3(gx, 2, b.z * 0.4);
+        }
       } else if (cameraMode === 'action') {
         const myFocus = state.myPlayerId ? state.players.find((pl) => pl.id === state.myPlayerId) : null;
         const focus = myFocus || (localTeamPerspective === 1 ? p2 : p1);
@@ -1992,6 +2234,7 @@ window.GameRenderer = (function () {
     applyTheme,
     setCameraMode,
     getCameraMode,
+    projectMouseToGoalPlane,
     spawnGoalExplosion,
     spawnKickBurst,
     spawnTackleDust,

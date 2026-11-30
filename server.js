@@ -1,20 +1,189 @@
 // ============================================================================
-// STRIKER 3D — Zero-Dependency Multi-Player WebSocket Room Server (Ploi)
-// Supports 1v1 (2 players), 2v2 (4 players), 3v3 (6 players), Waiting Lobby,
-// and "Start with Bots"! Uses ONLY built-in Node.js 'http' & 'crypto'.
-// Proxied by Nginx at /ws -> http://127.0.0.1:3001
+// STRIKER 3D — Multiplayer WebSocket Relay + Activity Tracker + Admin Backend
+// - WebSocket Multiplayer: /ws & /ws-health (1v1 / 2v2 / 3v3 lobbies + bots)
+// - Public Activity Tracking: POST /api/track, POST /api/heartbeat
+// - Private Owner-Only Admin Backend: /admin & /api/admin/*
+// - Unified Database: SQLite locally (Node 24 node:sqlite), MySQL on Ploi
 // ============================================================================
 const http = require('http');
+const fs = require('fs');
+const path = require('path');
 const crypto = require('crypto');
+const db = require('./db');
 
 const PORT = parseInt(process.env.PORT || '3001', 10);
 const HOST = '127.0.0.1';
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
+const COOKIE_NAME = 'striker_admin_sid';
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+// Safe static files allowed to be served when testing locally on :3001
+const PUBLIC_STATIC_FILES = new Set([
+  'index.html', 'style.css', 'game.js', 'renderer.js', 'physics.js', 'ai.js',
+  'rugby_physics.js', 'rugby_ai.js', 'audio.js', 'network.js', 'tracker.js',
+  'admin.html', 'admin.css', 'admin.js'
+]);
+const MIME_TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.svg': 'image/svg+xml'
+};
+
+// In-memory brute-force rate limit for /api/admin/login (IP -> { count, resetAt })
+const loginRateLimit = new Map();
+// In-memory light rate limit for /api/track (IP -> { count, resetAt })
+const trackRateLimit = new Map();
 
 // rooms: Map<roomCode, { code, host, sport, format, maxPlayers, started, slots: Map<slotIdx, {slot, team, name, client}> }>
 const rooms = new Map();
 const clients = new Set();
 
+// ============================================================================
+// Password Hashing, Cookie Parsing & Request Helpers
+// ============================================================================
+function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(String(password), salt, 64).toString('hex');
+  return 'scrypt$' + salt + '$' + derived;
+}
+
+function verifyPassword(password, storedHash) {
+  if (!storedHash || typeof storedHash !== 'string') return false;
+  const parts = storedHash.split('$');
+  if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
+  const salt = parts[1];
+  const expectedHex = parts[2];
+  try {
+    const derived = crypto.scryptSync(String(password), salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    if (derived.length !== expected.length) return false;
+    return crypto.timingSafeEqual(derived, expected);
+  } catch (e) {
+    return false;
+  }
+}
+
+function sha256Hex(str) {
+  return crypto.createHash('sha256').update(String(str)).digest('hex');
+}
+
+function getClientIp(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (cf && typeof cf === 'string') return cf.trim().slice(0, 64);
+  const xff = req.headers['x-forwarded-for'];
+  if (xff && typeof xff === 'string') return xff.split(',')[0].trim().slice(0, 64);
+  const raw = (req.socket && req.socket.remoteAddress) || '';
+  return raw.replace(/^::ffff:/, '').slice(0, 64);
+}
+
+function parseCookies(req) {
+  const out = {};
+  const raw = req.headers.cookie;
+  if (!raw) return out;
+  raw.split(';').forEach((part) => {
+    const idx = part.indexOf('=');
+    if (idx === -1) return;
+    const k = part.slice(0, idx).trim();
+    const v = part.slice(idx + 1).trim();
+    try { out[k] = decodeURIComponent(v); } catch (e) { out[k] = v; }
+  });
+  return out;
+}
+
+function buildSessionCookie(req, token, maxAgeSec) {
+  const isHttps = req.headers['x-forwarded-proto'] === 'https' ||
+    (req.headers['cf-visitor'] && String(req.headers['cf-visitor']).includes('https'));
+  const parts = [
+    COOKIE_NAME + '=' + encodeURIComponent(token),
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    'Max-Age=' + maxAgeSec
+  ];
+  if (isHttps) parts.push('Secure');
+  return parts.join('; ');
+}
+
+function readJsonBody(req, maxBytes = 8192) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > maxBytes) {
+        reject(new Error('Payload too large'));
+        try { req.destroy(); } catch (e) {}
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on('end', () => {
+      if (chunks.length === 0) return resolve({});
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch (e) {
+        reject(new Error('Invalid JSON'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res, statusCode, obj, extraHeaders) {
+  const headers = Object.assign({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Cache-Control': 'no-store'
+  }, extraHeaders || {});
+  res.writeHead(statusCode, headers);
+  res.end(JSON.stringify(obj));
+}
+
+function checkRateLimit(map, key, maxHits, windowMs) {
+  const now = Date.now();
+  let rec = map.get(key);
+  if (!rec || rec.resetAt <= now) {
+    rec = { count: 0, resetAt: now + windowMs };
+    map.set(key, rec);
+  }
+  rec.count++;
+  return rec.count <= maxHits;
+}
+
+async function getAuthenticatedAdmin(req) {
+  const cookies = parseCookies(req);
+  const rawToken = cookies[COOKIE_NAME];
+  if (!rawToken) return null;
+  const tokenHash = sha256Hex(rawToken);
+  return db.getAdminSession(tokenHash);
+}
+
+function getActiveRoomsSummary() {
+  const list = [];
+  rooms.forEach((room) => {
+    list.push({
+      code: room.code,
+      sport: room.sport,
+      format: room.format + 'v' + room.format,
+      maxPlayers: room.maxPlayers,
+      started: room.started,
+      players: serializeSlots(room).map((s) => ({ slot: s.slot, team: s.team, name: s.name }))
+    });
+  });
+  return list;
+}
+
+function safeLogDb(entry) {
+  db.logActivity(entry).catch((e) => {
+    console.warn('[DB] Activity log error:', e.message);
+  });
+}
+
+// ============================================================================
+// WebSocket Frame Helpers & Multi-Player Room Server
+// ============================================================================
 function buildFrame(opcode, payloadBuf) {
   const len = payloadBuf.length;
   let header;
@@ -37,9 +206,10 @@ function buildFrame(opcode, payloadBuf) {
   return Buffer.concat([header, payloadBuf]);
 }
 
-function createClient(socket) {
+function createClient(socket, ip) {
   const c = {
     socket,
+    ip: ip || '',
     open: true,
     isAlive: true,
     roomCode: null,
@@ -107,6 +277,7 @@ function broadcastLobby(room) {
 function startRoomMatch(room, withBots) {
   if (room.started) return;
   room.started = true;
+  const slots = serializeSlots(room);
   broadcastRoom(room, {
     t: 'ws_start',
     room: room.code,
@@ -114,7 +285,16 @@ function startRoomMatch(room, withBots) {
     format: room.format,
     maxPlayers: room.maxPlayers,
     withBots: !!withBots,
-    slots: serializeSlots(room)
+    slots
+  });
+  safeLogDb({
+    username: room.host ? room.host.name : 'HOST',
+    eventType: withBots ? 'ws_start_bots' : 'ws_start_full',
+    sport: room.sport,
+    mode: 'online',
+    roomCode: room.code,
+    details: { format: room.format + 'v' + room.format, humans: slots.length, maxPlayers: room.maxPlayers, players: slots.map((s) => s.name) },
+    ip: room.host ? room.host.ip : ''
   });
 }
 
@@ -127,14 +307,31 @@ function cleanupClient(c) {
   if (!room) return;
 
   if (room.host === c) {
-    // Host closed the room -> notify all guests
     broadcastRoom(room, { t: 'bye', reason: 'Host closed the room.' }, c);
     room.slots.forEach((entry) => {
       if (entry.client) entry.client.roomCode = null;
     });
     rooms.delete(code);
+    safeLogDb({
+      username: c.name,
+      eventType: 'ws_room_closed',
+      sport: room.sport,
+      mode: 'online',
+      roomCode: code,
+      details: { reason: 'host_left' },
+      ip: c.ip
+    });
   } else {
     room.slots.delete(c.slot);
+    safeLogDb({
+      username: c.name,
+      eventType: 'ws_leave',
+      sport: room.sport,
+      mode: 'online',
+      roomCode: code,
+      details: { slot: c.slot },
+      ip: c.ip
+    });
     if (room.started) {
       if (room.host && room.host.open) {
         room.host.sendJson({ t: 'slot_left', slot: c.slot, name: c.name, slots: serializeSlots(room) });
@@ -155,7 +352,6 @@ function handleTextMessage(c, rawText) {
   }
   if (!msg || typeof msg !== 'object') return;
 
-  // 1. Host creates a multi-player room
   if (msg.t === 'ws_host') {
     cleanupClient(c);
     clients.add(c);
@@ -176,7 +372,6 @@ function handleTextMessage(c, rawText) {
 
     const sport = msg.sport === 'rugby' ? 'rugby' : 'football';
     const format = Math.max(1, Math.min(7, parseInt(msg.format || 2, 10) || 2));
-    // Expected human slots: 1v1=2, 2v2=4, 3v3=6 (cap at 6 for Rugby 5v5/7v7 or 2*format)
     const maxPlayers = Math.max(2, Math.min(6, parseInt(msg.maxPlayers || (format * 2), 10) || 2));
     const name = String(msg.name || 'HOST').trim().slice(0, 16) || 'HOST';
 
@@ -200,10 +395,18 @@ function handleTextMessage(c, rawText) {
 
     c.sendJson({ t: 'ws_hosted', room: code, slot: 0, team: 0, maxPlayers, sport, format });
     broadcastLobby(room);
+    safeLogDb({
+      username: name,
+      eventType: 'ws_host',
+      sport,
+      mode: 'online',
+      roomCode: code,
+      details: { format: format + 'v' + format, maxPlayers },
+      ip: c.ip
+    });
     return;
   }
 
-  // 2. Guest joins an existing room
   if (msg.t === 'ws_join') {
     cleanupClient(c);
     clients.add(c);
@@ -214,7 +417,6 @@ function handleTextMessage(c, rawText) {
       return;
     }
 
-    // Find first open slot (balances Team 1, Team 0, Team 1, Team 0...)
     let assignedSlot = -1;
     for (let s = 1; s < room.maxPlayers; s++) {
       const existing = room.slots.get(s);
@@ -250,8 +452,16 @@ function handleTextMessage(c, rawText) {
     });
 
     broadcastLobby(room);
+    safeLogDb({
+      username: guestName,
+      eventType: 'ws_join',
+      sport: room.sport,
+      mode: 'online',
+      roomCode: code,
+      details: { slot: assignedSlot, team: c.team, joinedCount: room.slots.size, maxPlayers: room.maxPlayers },
+      ip: c.ip
+    });
 
-    // If match already started (e.g. drop-in to an empty bot slot), start this guest immediately!
     if (room.started) {
       c.sendJson({
         t: 'ws_start',
@@ -266,13 +476,11 @@ function handleTextMessage(c, rawText) {
         room.host.sendJson({ t: 'slot_joined', slot: assignedSlot, team: c.team, name: guestName, slots: serializeSlots(room) });
       }
     } else if (room.slots.size >= room.maxPlayers) {
-      // ALL PLAYERS JOINED! Auto-start the match!
       startRoomMatch(room, false);
     }
     return;
   }
 
-  // 3. Host clicks "Start with Bots" before room is full!
   if (msg.t === 'ws_start_bots') {
     const room = c.roomCode ? rooms.get(c.roomCode) : null;
     if (!room || room.host !== c) return;
@@ -280,7 +488,6 @@ function handleTextMessage(c, rawText) {
     return;
   }
 
-  // 4. Relay gameplay packets
   const code = c.roomCode;
   if (!code) return;
   const room = rooms.get(code);
@@ -292,10 +499,8 @@ function handleTextMessage(c, rawText) {
   }
 
   if (c.role === 'host') {
-    // Host broadcasts snapshots, events, or config updates to ALL connected guests
     broadcastRoom(room, msg, c);
   } else {
-    // Guest sends inputs/profile directly to Host, tagged with their exact slot!
     if (room.host && room.host.open) {
       msg.slot = c.slot;
       room.host.sendJson(msg);
@@ -303,15 +508,256 @@ function handleTextMessage(c, rawText) {
   }
 }
 
-const server = http.createServer((req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  if (req.url === '/ws-health' || req.url === '/health') {
-    res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ ok: true, rooms: rooms.size, clients: clients.size, uptimeSec: Math.round(process.uptime()) }));
-    return;
+// ============================================================================
+// HTTP Request Router (/ws-health, /api/track, /api/admin/*, /admin, static)
+// ============================================================================
+async function handleHttpRequest(req, res) {
+  const urlObj = new URL(req.url, 'http://localhost');
+  const pathname = urlObj.pathname;
+  const method = (req.method || 'GET').toUpperCase();
+  const ip = getClientIp(req);
+  const ua = String(req.headers['user-agent'] || '').slice(0, 250);
+
+  // Health check
+  if (pathname === '/ws-health' || pathname === '/health') {
+    return sendJson(res, 200, {
+      ok: true,
+      rooms: rooms.size,
+      clients: clients.size,
+      db: db.getDriverInfo().driver,
+      uptimeSec: Math.round(process.uptime())
+    });
   }
-  res.writeHead(200, { 'Content-Type': 'text/plain' });
-  res.end('Striker 3D Multi-Player WebSocket Relay Server is running.\n');
+
+  // --- Public Game Telemetry: POST /api/track ---
+  if (pathname === '/api/track' && method === 'POST') {
+    if (!checkRateLimit(trackRateLimit, ip, 120, 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Rate limit exceeded' });
+    }
+    let body;
+    try { body = await readJsonBody(req, 6144); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+
+    const sessionId = String(body.sessionId || '').trim().slice(0, 64);
+    const username = String(body.username || 'GUEST').trim().slice(0, 40) || 'GUEST';
+    const eventType = String(body.eventType || 'event').trim().slice(0, 48);
+    const sport = String(body.sport || '').trim().slice(0, 24);
+    const mode = String(body.mode || '').trim().slice(0, 24);
+    const roomCode = String(body.roomCode || '').trim().slice(0, 16);
+    const page = String(body.page || '').trim().slice(0, 48);
+    const details = body.details && typeof body.details === 'object' ? body.details : {};
+
+    if (sessionId) {
+      await db.upsertPlayerSession({
+        sessionId,
+        username,
+        ip,
+        userAgent: ua,
+        page: page || undefined,
+        sport: sport || undefined,
+        mode: mode || undefined,
+        roomCode,
+        incMatch: eventType === 'match_start',
+        incGoal: eventType === 'goal_scored' || eventType === 'try_scored',
+        incEvent: true
+      });
+    }
+
+    await db.logActivity({
+      sessionId,
+      username,
+      eventType,
+      sport,
+      mode,
+      roomCode,
+      details,
+      ip
+    });
+
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // --- Public Presence Heartbeat: POST /api/heartbeat ---
+  if (pathname === '/api/heartbeat' && method === 'POST') {
+    if (!checkRateLimit(trackRateLimit, ip + ':hb', 30, 60 * 1000)) {
+      return sendJson(res, 200, { ok: true });
+    }
+    let body;
+    try { body = await readJsonBody(req, 2048); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+    const sessionId = String(body.sessionId || '').trim().slice(0, 64);
+    if (sessionId) {
+      await db.upsertPlayerSession({
+        sessionId,
+        username: String(body.username || 'GUEST').trim().slice(0, 40),
+        ip,
+        userAgent: ua,
+        page: String(body.page || 'menu').trim().slice(0, 48),
+        sport: String(body.sport || 'football').trim().slice(0, 24),
+        mode: String(body.mode || 'bot').trim().slice(0, 24),
+        roomCode: String(body.roomCode || '').trim().slice(0, 16),
+        incEvent: false
+      });
+    }
+    return sendJson(res, 200, { ok: true });
+  }
+
+  // --- Admin Auth: GET /api/admin/status ---
+  if (pathname === '/api/admin/status' && method === 'GET') {
+    const adminCount = await db.countAdmins();
+    const session = adminCount > 0 ? await getAuthenticatedAdmin(req) : null;
+    return sendJson(res, 200, {
+      needsSetup: adminCount === 0,
+      requiresSetupKey: adminCount === 0 && Boolean(process.env.ADMIN_SETUP_KEY),
+      authenticated: Boolean(session),
+      admin: session ? { username: session.username } : null,
+      db: { driver: db.getDriverInfo().driver }
+    });
+  }
+
+  // --- Admin One-Time Owner Setup: POST /api/admin/setup ---
+  if (pathname === '/api/admin/setup' && method === 'POST') {
+    const adminCount = await db.countAdmins();
+    if (adminCount > 0) {
+      return sendJson(res, 403, { error: 'Admin account is already configured and locked.' });
+    }
+    let body;
+    try { body = await readJsonBody(req, 4096); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+
+    const expectedKey = process.env.ADMIN_SETUP_KEY || '';
+    if (expectedKey && String(body.setupKey || '') !== expectedKey) {
+      return sendJson(res, 403, { error: 'Invalid setup key.' });
+    }
+
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    if (username.length < 3 || username.length > 32 || !/^[a-zA-Z0-9._-]+$/.test(username)) {
+      return sendJson(res, 400, { error: 'Username must be 3–32 characters (letters, numbers, . _ -).' });
+    }
+    if (password.length < 8 || password.length > 128) {
+      return sendJson(res, 400, { error: 'Password must be at least 8 characters long.' });
+    }
+
+    const created = await db.createAdmin(username, hashPassword(password));
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await db.createAdminSession(sha256Hex(rawToken), created.id, ip, ua, SESSION_TTL_MS);
+
+    return sendJson(res, 201, { ok: true, admin: { username: created.username } }, {
+      'Set-Cookie': buildSessionCookie(req, rawToken, Math.floor(SESSION_TTL_MS / 1000))
+    });
+  }
+
+  // --- Admin Login: POST /api/admin/login ---
+  if (pathname === '/api/admin/login' && method === 'POST') {
+    if (!checkRateLimit(loginRateLimit, ip, 8, 15 * 60 * 1000)) {
+      return sendJson(res, 429, { error: 'Too many login attempts. Please try again in 15 minutes.' });
+    }
+    let body;
+    try { body = await readJsonBody(req, 4096); } catch (e) { return sendJson(res, 400, { error: e.message }); }
+
+    const username = String(body.username || '').trim();
+    const password = String(body.password || '');
+    const admin = await db.getAdminByUsername(username);
+    if (!admin || !verifyPassword(password, admin.password_hash)) {
+      return sendJson(res, 401, { error: 'Invalid username or password.' });
+    }
+
+    // Successful login -> reset rate limit for this IP
+    loginRateLimit.delete(ip);
+    await db.touchAdminLogin(admin.id);
+
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    await db.createAdminSession(sha256Hex(rawToken), admin.id, ip, ua, SESSION_TTL_MS);
+
+    return sendJson(res, 200, { ok: true, admin: { username: admin.username } }, {
+      'Set-Cookie': buildSessionCookie(req, rawToken, Math.floor(SESSION_TTL_MS / 1000))
+    });
+  }
+
+  // --- Admin Logout: POST /api/admin/logout ---
+  if (pathname === '/api/admin/logout' && method === 'POST') {
+    const cookies = parseCookies(req);
+    if (cookies[COOKIE_NAME]) {
+      await db.deleteAdminSession(sha256Hex(cookies[COOKIE_NAME]));
+    }
+    return sendJson(res, 200, { ok: true }, {
+      'Set-Cookie': buildSessionCookie(req, '', 0)
+    });
+  }
+
+  // --- Protected Admin Data Routes ---
+  if (pathname.startsWith('/api/admin/')) {
+    const session = await getAuthenticatedAdmin(req);
+    if (!session) {
+      return sendJson(res, 401, { error: 'Unauthorized. Please log in.' });
+    }
+
+    if (pathname === '/api/admin/overview' && method === 'GET') {
+      const overview = await db.getOverviewStats(getActiveRoomsSummary());
+      overview.admin = { username: session.username };
+      return sendJson(res, 200, overview);
+    }
+
+    if (pathname === '/api/admin/players' && method === 'GET') {
+      const q = urlObj.searchParams.get('q') || '';
+      const limit = urlObj.searchParams.get('limit') || '100';
+      const players = await db.listPlayers({ q, limit });
+      return sendJson(res, 200, { players });
+    }
+
+    if (pathname === '/api/admin/events' && method === 'GET') {
+      const q = urlObj.searchParams.get('q') || '';
+      const type = urlObj.searchParams.get('type') || 'all';
+      const username = urlObj.searchParams.get('username') || '';
+      const limit = urlObj.searchParams.get('limit') || '150';
+      const offset = urlObj.searchParams.get('offset') || '0';
+      const events = await db.listEvents({ q, type, username, limit, offset });
+      return sendJson(res, 200, { events });
+    }
+
+    if (pathname === '/api/admin/clear-logs' && method === 'POST') {
+      await db.clearLogs();
+      return sendJson(res, 200, { ok: true });
+    }
+
+    return sendJson(res, 404, { error: 'Admin endpoint not found' });
+  }
+
+  // --- Serve Private Admin Page (/admin) & Safe Public Static Files ---
+  let fileName = null;
+  if (pathname === '/admin' || pathname === '/admin/') {
+    fileName = 'admin.html';
+  } else if (pathname === '/' || pathname === '/index.html') {
+    fileName = 'index.html';
+  } else {
+    const candidate = pathname.replace(/^\/+/, '');
+    if (PUBLIC_STATIC_FILES.has(candidate)) {
+      fileName = candidate;
+    }
+  }
+
+  if (fileName) {
+    const fullPath = path.join(__dirname, fileName);
+    if (fs.existsSync(fullPath)) {
+      const ext = path.extname(fileName).toLowerCase();
+      res.writeHead(200, {
+        'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-store'
+      });
+      fs.createReadStream(fullPath).pipe(res);
+      return;
+    }
+  }
+
+  res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+  res.end('Not Found\n');
+}
+
+const server = http.createServer((req, res) => {
+  handleHttpRequest(req, res).catch((err) => {
+    console.error('[HTTP] Error:', err);
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: 'Internal server error' });
+    }
+  });
 });
 
 server.on('upgrade', (req, socket) => {
@@ -329,7 +775,7 @@ server.on('upgrade', (req, socket) => {
   );
   socket.setNoDelay(true);
 
-  const client = createClient(socket);
+  const client = createClient(socket, getClientIp(req));
   clients.add(client);
 
   let buf = Buffer.alloc(0);
@@ -417,6 +863,20 @@ setInterval(() => {
   });
 }, 25000);
 
-server.listen(PORT, HOST, () => {
-  console.log('Striker 3D Multi-Player WebSocket Relay listening on http://' + HOST + ':' + PORT);
-});
+// Prune expired admin sessions every hour
+setInterval(() => {
+  db.pruneExpiredSessions().catch(() => {});
+}, 60 * 60 * 1000);
+
+// Boot DB then listen
+db.init()
+  .then(() => {
+    server.listen(PORT, HOST, () => {
+      const info = db.getDriverInfo();
+      console.log('Striker 3D Server listening on http://' + HOST + ':' + PORT + ' (DB: ' + info.driver + ')');
+    });
+  })
+  .catch((err) => {
+    console.error('[FATAL] Failed to initialize database:', err);
+    process.exit(1);
+  });

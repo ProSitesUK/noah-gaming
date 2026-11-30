@@ -34,6 +34,10 @@
   const keysDown = new Set();
   let leftMouseDown = false;
   let leftMouseTapped = false;
+  let pendingPenaltyClick = false;
+  let mouseClientX = 0;
+  let mouseClientY = 0;
+  let hasMousePos = false;
   const prevActions = {
     p1Shoot: false, p1Pass: false, p1Tackle: false, p1Rainbow: false, p1Chop: false, p1Finesse: false, p1Trivela: false, p1Switch: false,
     p2Shoot: false, p2Pass: false, p2Tackle: false, p2Chop: false, p2Finesse: false, p2Trivela: false, p2Switch: false, p2Rainbow: false
@@ -496,6 +500,7 @@
     try { localStorage.setItem('striker3d_username', name); } catch (e) {}
     if (el.btnEditUsername) el.btnEditUsername.textContent = '👤 ' + name;
     window.GameNetwork.setUsername(name);
+    if (window.GameTracker) window.GameTracker.identify(name);
     updateRedControlUI();
   }
 
@@ -543,8 +548,20 @@
   // --- UI & Menu Binding ---
   function bindMenuUI() {
     // Sport switcher tabs on Main Menu
-    el.tabFootball.addEventListener('click', () => selectSport('football', false));
-    el.tabRugby.addEventListener('click', () => selectSport('rugby', false));
+    el.tabFootball.addEventListener('click', () => {
+      selectSport('football', false);
+      if (window.GameTracker) {
+        window.GameTracker.setPresence({ sport: 'football' });
+        window.GameTracker.track('sport_switch', { sport: 'football' });
+      }
+    });
+    el.tabRugby.addEventListener('click', () => {
+      selectSport('rugby', false);
+      if (window.GameTracker) {
+        window.GameTracker.setPresence({ sport: 'rugby' });
+        window.GameTracker.track('sport_switch', { sport: 'rugby' });
+      }
+    });
 
     // Mode selector cards
     document.querySelectorAll('.mode-card').forEach((card) => {
@@ -623,6 +640,10 @@
         maxPlayers
       });
       if (el.joinCodeInput) el.joinCodeInput.value = code;
+      if (window.GameTracker) {
+        window.GameTracker.setPresence({ page: 'lobby', sport: setup.sport, mode: 'online_host', roomCode: code });
+        window.GameTracker.track('lobby_host', { format: format + 'v' + format, maxPlayers }, { roomCode: code });
+      }
     });
 
     el.btnJoin.addEventListener('click', () => {
@@ -635,6 +656,10 @@
       }
       onlineRole = 'client';
       window.GameNetwork.joinRoom(code);
+      if (window.GameTracker) {
+        window.GameTracker.setPresence({ page: 'lobby', sport: setup.sport, mode: 'online_client', roomCode: code });
+        window.GameTracker.track('lobby_join', { roomCode: code }, { roomCode: code });
+      }
     });
 
     if (el.btnCopyCode) {
@@ -652,12 +677,24 @@
       el.btnStartWithBots.addEventListener('click', () => {
         window.GameAudio.ensureContext();
         window.GameAudio.startCrowdAmbience();
+        if (window.GameTracker) {
+          window.GameTracker.track('lobby_start_bots', {
+            joined: currentLobby ? (currentLobby.slots || []).length : 1,
+            maxPlayers: currentLobby ? currentLobby.maxPlayers : 4
+          });
+        }
         window.GameNetwork.startWithBots();
       });
     }
 
     if (el.btnLeaveLobby) {
-      el.btnLeaveLobby.addEventListener('click', leaveOnlineLobby);
+      el.btnLeaveLobby.addEventListener('click', () => {
+        if (window.GameTracker && currentLobby) {
+          window.GameTracker.track('lobby_leave', { roomCode: currentLobby.room });
+          window.GameTracker.setPresence({ page: 'menu', roomCode: '' });
+        }
+        leaveOnlineLobby();
+      });
     }
 
     // HUD Quick Buttons
@@ -831,9 +868,26 @@
 
     updateRedControlUI();
     window.GameAudio.playBeep(false);
+
+    if (window.GameTracker) {
+      const fmtVal = isRugby ? setup.rugbyFormat : setup.footballFormat;
+      const roomCode = (currentLobby && currentLobby.room) || '';
+      window.GameTracker.setPresence({ page: 'playing', sport: setup.sport, mode, roomCode });
+      window.GameTracker.track('match_start', {
+        format: fmtVal + 'v' + fmtVal,
+        difficulty: setup.difficulty,
+        duration: setup.duration
+      }, { sport: setup.sport, mode, roomCode, page: 'playing' });
+    }
   }
 
   function returnToMenu() {
+    if (window.GameTracker && appMode !== 'menu') {
+      window.GameTracker.track('leave_match', {
+        score: matchState ? (matchState.scores[0] + '-' + matchState.scores[1]) : ''
+      });
+      window.GameTracker.setPresence({ page: 'menu', roomCode: '' });
+    }
     leaveOnlineLobby();
     appMode = 'menu';
     el.hud.classList.add('hidden');
@@ -845,6 +899,7 @@
     el.splitLeft.classList.add('hidden');
     el.splitRight.classList.add('hidden');
     el.menuScreen.classList.remove('hidden');
+    el.container.style.cursor = '';
     startDemoMatch();
   }
 
@@ -958,13 +1013,28 @@
       keysDown.clear();
       leftMouseDown = false;
       leftMouseTapped = false;
+      pendingPenaltyClick = false;
     });
 
-    // Left Mouse Click charges & fires Shoot in Football mode!
+    // Track mouse position for Penalty Kick target circle inside the goal net!
+    el.container.addEventListener('mousemove', (e) => {
+      mouseClientX = e.clientX;
+      mouseClientY = e.clientY;
+      hasMousePos = true;
+    });
+
+    // Left Mouse Click charges & fires Shoot in Football mode (and fires aimed Penalty Kicks!)
     el.container.addEventListener('mousedown', (e) => {
+      mouseClientX = e.clientX;
+      mouseClientY = e.clientY;
+      hasMousePos = true;
       if (e.button === 0 && appMode === 'playing' && matchState && matchState.sport !== 'rugby') {
-        leftMouseDown = true;
-        leftMouseTapped = true;
+        if (matchState.phase === 'penalty' && matchState.penalty && !matchState.penalty.kicked && matchState.penalty.readyTimer <= 0) {
+          pendingPenaltyClick = true;
+        } else {
+          leftMouseDown = true;
+          leftMouseTapped = true;
+        }
       }
     });
 
@@ -1006,6 +1076,11 @@
   function readLocalInputs() {
     const camMode = window.GameRenderer.getCameraMode();
     const isRugby = matchState && matchState.sport === 'rugby';
+    const isPenaltyAim = !isRugby && matchState && matchState.phase === 'penalty' && matchState.penalty && !matchState.penalty.kicked;
+    let penAim = null;
+    if (isPenaltyAim && hasMousePos && window.GameRenderer.projectMouseToGoalPlane) {
+      penAim = window.GameRenderer.projectMouseToGoalPlane(mouseClientX, mouseClientY, matchState.penalty.goalX);
+    }
 
     if (onlineRole === 'client') {
       const myTeam = window.GameNetwork.getInfo().myTeam;
@@ -1052,9 +1127,13 @@
         finessePressed: !prevActions.p2Finesse && finNow,
         trivelaHeld: trivNow,
         trivelaPressed: !prevActions.p2Trivela && trivNow,
-        switchPressed: !prevActions.p2Switch && swNow
+        switchPressed: !prevActions.p2Switch && swNow,
+        penAimZ: penAim ? penAim.z : undefined,
+        penAimY: penAim ? penAim.y : undefined,
+        penShootPressed: pendingPenaltyClick
       };
       leftMouseTapped = false;
+      pendingPenaltyClick = false;
       prevActions.p2Shoot = shootNow;
       prevActions.p2Pass = passNow;
       prevActions.p2Tackle = tackleNow;
@@ -1106,9 +1185,13 @@
       finessePressed: !prevActions.p1Finesse && p1FinNow,
       trivelaHeld: p1TrivNow,
       trivelaPressed: !prevActions.p1Trivela && p1TrivNow,
-      switchPressed: !prevActions.p1Switch && p1SwNow
+      switchPressed: !prevActions.p1Switch && p1SwNow,
+      penAimZ: penAim ? penAim.z : undefined,
+      penAimY: penAim ? penAim.y : undefined,
+      penShootPressed: pendingPenaltyClick
     };
     leftMouseTapped = false;
+    pendingPenaltyClick = false;
     prevActions.p1Shoot = p1ShootNow;
     prevActions.p1Pass = p1PassNow;
     prevActions.p1Tackle = p1TackleNow;
@@ -1132,6 +1215,7 @@
         src.finessePressed = false;
         src.trivelaPressed = false;
         src.switchPressed = false;
+        src.penShootPressed = false;
       });
       const res = [inp1, bySlot[1] || emptyInput()];
       res.bySlot = bySlot;
@@ -1163,7 +1247,10 @@
       passPressed: !prevActions.p2Pass && p2PassNow,
       rainbowPressed: !prevActions.p2Rainbow && p2RainbowNow,
       chopPressed: !prevActions.p2Chop && p2ChopNow,
-      switchPressed: !prevActions.p2Switch && p2SwNow
+      switchPressed: !prevActions.p2Switch && p2SwNow,
+      penAimZ: (isPenaltyAim && matchState.penalty.team === 1 && penAim) ? penAim.z : undefined,
+      penAimY: (isPenaltyAim && matchState.penalty.team === 1 && penAim) ? penAim.y : undefined,
+      penShootPressed: (isPenaltyAim && matchState.penalty.team === 1) ? inp1.penShootPressed : false
     };
     prevActions.p2Shoot = p2ShootNow;
     prevActions.p2Pass = p2PassNow;
@@ -1186,17 +1273,21 @@
     } else if (name === 'rainbow') {
       window.GameAudio.playRainbowFlick();
       window.GameRenderer.spawnRainbowBurst(payload.x, payload.y, payload.z);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('skill_move', { move: 'rainbow_flick' });
     } else if (name === 'chop') {
       window.GameAudio.playRonaldoChop();
       window.GameRenderer.spawnChopBurst(payload.x, payload.y, payload.z);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('skill_move', { move: 'ronaldo_chop' });
     } else if (name === 'finesse') {
       window.GameAudio.playCurveShot(false);
       window.GameRenderer.spawnKickBurst(payload.x, payload.y, payload.z, 0.85);
       showToast('✨ FINESSE SHOT!', 1100);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('skill_move', { move: 'finesse_shot' });
     } else if (name === 'trivela') {
       window.GameAudio.playCurveShot(true);
       window.GameRenderer.spawnKickBurst(payload.x, payload.y, payload.z, 1.0);
       showToast('🌀 TRIVELA!', 1100);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('skill_move', { move: 'trivela' });
     } else if (name === 'tackle') {
       window.GameAudio.playTackle();
       window.GameRenderer.spawnTackleDust(payload.x, payload.z);
@@ -1217,6 +1308,16 @@
       const tm = getTeamMeta('football');
       const teamLabel = payload.team === 0 ? tm.t0Name : tm.t1Full;
       showToast('🟨 FOUL FROM BEHIND! ' + teamLabel + ' FREE KICK!', 2800);
+    } else if (name === 'penalty') {
+      const tm = getTeamMeta('football');
+      const teamLabel = payload.team === 0 ? tm.t0Name : tm.t1Full;
+      showToast('🟨 FOUL IN THE BOX! ' + teamLabel + ' PENALTY KICK!', 3000);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('penalty_awarded', { team: teamLabel });
+    } else if (name === 'penalty_save') {
+      const tm = getTeamMeta('football');
+      const teamLabel = payload.team === 0 ? tm.t0Name : tm.t1Full;
+      showToast('🧤 WHAT A SAVE! ' + teamLabel + ' KEEPER STOPPED THE PENALTY!', 2800);
+      if (window.GameTracker && !fromNetwork) window.GameTracker.track('penalty_saved', { keeperTeam: teamLabel });
     } else if (name === 'post') {
       window.GameAudio.playPostHit();
     } else if (name === 'whistle') {
@@ -1233,6 +1334,13 @@
     } else if (name === 'goal') {
       window.GameAudio.playGoalRoar();
       window.GameRenderer.spawnGoalExplosion(payload.team);
+      if (window.GameTracker && !fromNetwork) {
+        const isR = matchState && matchState.sport === 'rugby';
+        window.GameTracker.track(isR ? 'try_scored' : 'goal_scored', {
+          scorer: payload.scorer || '',
+          score: payload.scores ? payload.scores.join('-') : ''
+        });
+      }
     }
   }
 
@@ -1318,7 +1426,12 @@
       el.p2StaminaBar.style.width = pct + '%';
     }
 
-    // Center Banner (Countdown / GOAL / TRY / 6th TACKLE HANDOVER!)
+    // Crosshair cursor when aiming a Football Penalty Kick!
+    const isPenHumanAim = !isRugby && state.phase === 'penalty' && state.penalty && !state.penalty.kicked &&
+      ((state.penalty.team === 0) || (state.penalty.team === 1 && !state.redIsBot));
+    el.container.style.cursor = isPenHumanAim ? 'crosshair' : '';
+
+    // Center Banner (Countdown / PENALTY / FREE KICK / GOAL / TRY / 6th TACKLE HANDOVER!)
     let nextKey = '';
     if (state.phase === 'countdown') {
       const n = Math.max(1, Math.ceil(state.countdown));
@@ -1327,6 +1440,48 @@
         bannerKey = nextKey;
         el.centerBanner.innerHTML = '<div class="countdown-num">' + n + '</div>';
         el.centerBanner.classList.remove('hidden');
+      }
+    } else if (!isRugby && state.phase === 'penalty' && state.penalty) {
+      const pen = state.penalty;
+      const tm = getTeamMeta('football');
+      const isHumanKicker = (pen.team === 0) || (pen.team === 1 && !state.redIsBot);
+      if (pen.result === 'SAVED') {
+        nextKey = 'pen-saved-' + pen.team;
+        if (nextKey !== bannerKey) {
+          bannerKey = nextKey;
+          el.centerBanner.innerHTML =
+            '<div class="goal-banner" style="border-color:#38bdf8;padding:16px 40px;">' +
+            '<h1 style="font-size:48px;">SAVED!</h1>' +
+            '<p style="color:#7dd3fc;font-size:16px;">🧤 KEEPER STOPPED THE PENALTY!</p>' +
+            '</div>';
+          el.centerBanner.classList.remove('hidden');
+        }
+      } else if (pen.readyTimer > 0) {
+        nextKey = 'pen-wait-' + pen.team;
+        if (nextKey !== bannerKey) {
+          bannerKey = nextKey;
+          const teamColor = pen.team === 0 ? tm.t0Color : tm.t1Color;
+          const teamLabel = (pen.team === 0 ? tm.t0Name : tm.t1Full) + ' PENALTY';
+          el.centerBanner.innerHTML =
+            '<div class="goal-banner" style="border-color:#facc15;padding:16px 40px;">' +
+            '<h1 style="font-size:48px;">PENALTY!</h1>' +
+            '<p style="color:' + teamColor + ';font-size:16px;">🟨 FOUL IN THE BOX — ' + teamLabel + '</p>' +
+            '</div>';
+          el.centerBanner.classList.remove('hidden');
+        }
+      } else if (!pen.kicked) {
+        if (bannerKey !== 'pen-aim-' + pen.team) {
+          bannerKey = 'pen-aim-' + pen.team;
+          el.centerBanner.classList.add('hidden');
+          if (isHumanKicker) {
+            showToast('🎯 PENALTY: Move Mouse to aim circle into the net • Left Click to Shoot!', 4000);
+          }
+        }
+      } else {
+        if (bannerKey !== '') {
+          bannerKey = '';
+          el.centerBanner.classList.add('hidden');
+        }
       }
     } else if (!isRugby && state.phase === 'freekick' && state.freeKick) {
       const fk = state.freeKick;
@@ -1559,6 +1714,14 @@
     el.stTacklesR.textContent = st.tackles[1];
     el.stSavesB.textContent = st.saves[0];
     el.stSavesR.textContent = st.saves[1];
+
+    if (window.GameTracker) {
+      window.GameTracker.setPresence({ page: 'gameover' });
+      window.GameTracker.track('match_end', {
+        score: sb + '-' + sr,
+        winner: sb > sr ? tm.t0Name : (sr > sb ? tm.t1Full : 'DRAW')
+      });
+    }
   }
 
   // --- Main Animation Loop ---
@@ -1583,7 +1746,7 @@
 
         if (onlineRole === 'client') {
           netSendAccum += dt;
-          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].rainbowPressed || inputs[1].chopPressed || inputs[1].finessePressed || inputs[1].trivelaPressed || inputs[1].switchPressed) {
+          if (netSendAccum >= 0.022 || inputs[1].shootReleased || inputs[1].penShootPressed || inputs[1].passPressed || inputs[1].tacklePressed || inputs[1].rainbowPressed || inputs[1].chopPressed || inputs[1].finessePressed || inputs[1].trivelaPressed || inputs[1].switchPressed) {
             netSendAccum = 0;
             window.GameNetwork.sendInput(inputs[1]);
           }

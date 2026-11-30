@@ -458,6 +458,28 @@ window.GameNetwork = (function () {
       fk: state.freeKick && state.freeKick.active ? {
         a: 1, tm: state.freeKick.team, rt: +(state.freeKick.readyTimer || 0).toFixed(2)
       } : null,
+      pn: state.penalty && (state.penalty.active || state.phase === 'penalty') ? {
+        a: state.penalty.active ? 1 : 0,
+        tm: state.penalty.team,
+        k: state.penalty.kicked ? 1 : 0,
+        rt: +(state.penalty.readyTimer || 0).toFixed(2),
+        sx: +(state.penalty.spotX || 0).toFixed(2),
+        gx: +(state.penalty.goalX || 0).toFixed(2),
+        az: +(state.penalty.aimZ || 0).toFixed(2),
+        ay: +(state.penalty.aimY || 1.65).toFixed(2),
+        res: state.penalty.result || ''
+      } : null,
+      cel: state.celebration && state.celebration.active ? {
+        a: 1,
+        sid: state.celebration.scorerId,
+        tm: state.celebration.team,
+        fx: +(state.celebration.flagX || 0).toFixed(2),
+        fz: +(state.celebration.flagZ || 0).toFixed(2),
+        st: state.celebration.style || 0,
+        ar: state.celebration.arrived ? 1 : 0,
+        t: +(state.celebration.timer || 0).toFixed(2),
+        at: +(state.celebration.arriveTime || 0).toFixed(2)
+      } : null,
       cv: state.conversion ? {
         a: state.conversion.active ? 1 : 0,
         tm: state.conversion.team,
@@ -540,6 +562,36 @@ window.GameNetwork = (function () {
       state.freeKick = { active: !!snap.fk.a, team: snap.fk.tm, readyTimer: snap.fk.rt };
     } else if (state.freeKick) {
       state.freeKick.active = false;
+    }
+    if (snap.pn) {
+      state.penalty = {
+        active: !!snap.pn.a,
+        team: snap.pn.tm,
+        kicked: !!snap.pn.k,
+        readyTimer: snap.pn.rt,
+        spotX: snap.pn.sx,
+        goalX: snap.pn.gx,
+        aimZ: snap.pn.az,
+        aimY: snap.pn.ay,
+        result: snap.pn.res || ''
+      };
+    } else if (state.penalty) {
+      state.penalty.active = false;
+    }
+    if (snap.cel) {
+      state.celebration = {
+        active: !!snap.cel.a,
+        scorerId: snap.cel.sid,
+        team: snap.cel.tm,
+        flagX: snap.cel.fx,
+        flagZ: snap.cel.fz,
+        style: snap.cel.st,
+        arrived: !!snap.cel.ar,
+        timer: snap.cel.t,
+        arriveTime: snap.cel.at
+      };
+    } else if (state.celebration) {
+      state.celebration.active = false;
     }
     if (snap.cv) {
       state.conversion = {

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>STRIKER 3D — Private Admin Console</title>
+  <link rel="stylesheet" href="/admin.css?v=1" />
+</head>
+<body>
+  <!-- Loading View -->
+  <div id="loading-view" class="auth-wrap">
+    <div class="auth-card">
+      <div class="auth-icon">🛡️</div>
+      <h1>STRIKER 3D ADMIN</h1>
+      <p class="auth-sub">Checking admin session...</p>
+    </div>
+  </div>
+
+  <!-- First-Time Owner Setup View (auto-locks permanently after 1 admin is created) -->
+  <div id="setup-view" class="auth-wrap hidden">
+    <div class="auth-card">
+      <div class="auth-icon">🔐</div>
+      <h1>FIRST-TIME OWNER SETUP</h1>
+      <p class="auth-sub">
+        Create your private Admin login once. As soon as you finish, setup locks permanently so only you can access this dashboard.
+      </p>
+      <div id="setup-db-badge" class="db-pill">DB: SQLITE</div>
+      <form id="setup-form" autocomplete="off">
+        <label class="field-label">Admin Username</label>
+        <input id="setup-user" class="field-input" type="text" maxlength="32" placeholder="e.g. noah" required />
+
+        <label class="field-label">Password (min 8 characters)</label>
+        <input id="setup-pass" class="field-input" type="password" minlength="8" maxlength="128" placeholder="Create a strong password" required />
+
+        <label class="field-label">Confirm Password</label>
+        <input id="setup-pass2" class="field-input" type="password" minlength="8" maxlength="128" placeholder="Re-enter password" required />
+
+        <div id="setup-key-wrap" class="hidden">
+          <label class="field-label">Server Setup Key</label>
+          <input id="setup-key" class="field-input" type="password" placeholder="ADMIN_SETUP_KEY from .env" />
+        </div>
+
+        <div id="setup-error" class="form-error hidden"></div>
+        <button type="submit" class="btn-primary">🔒 CREATE OWNER ACCOUNT</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Private Admin Login View -->
+  <div id="login-view" class="auth-wrap hidden">
+    <div class="auth-card">
+      <div class="auth-icon">🛡️</div>
+      <h1>ADMIN LOGIN</h1>
+      <p class="auth-sub">Private Striker 3D owner console — authorized access only.</p>
+      <div id="login-db-badge" class="db-pill">DB: SQLITE</div>
+      <form id="login-form">
+        <label class="field-label">Username</label>
+        <input id="login-user" class="field-input" type="text" maxlength="32" autocomplete="username" required />
+
+        <label class="field-label">Password</label>
+        <input id="login-pass" class="field-input" type="password" maxlength="128" autocomplete="current-password" required />
+
+        <div id="login-error" class="form-error hidden"></div>
+        <button type="submit" class="btn-primary">▶ SIGN IN</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Authenticated Admin Dashboard -->
+  <div id="dashboard-view" class="dash-wrap hidden">
+    <header class="dash-header">
+      <div class="dash-brand">
+        <span class="brand-dot"></span>
+        <div>
+          <h1>STRIKER 3D <span class="brand-tag">ADMIN</span></h1>
+          <div class="brand-sub">Live Player Logins &amp; Activity Monitor</div>
+        </div>
+      </div>
+
+      <div class="dash-controls">
+        <span id="dash-db-pill" class="chip">DB: SQLITE</span>
+        <span id="dash-admin-pill" class="chip chip-blue">👤 Admin</span>
+        <button id="btn-auto-refresh" class="btn-sec active">🟢 Live: 5s</button>
+        <button id="btn-refresh" class="btn-sec">↻ Refresh</button>
+        <a href="/" class="btn-sec">⚽ Game</a>
+        <button id="btn-logout" class="btn-danger">Log Out</button>
+      </div>
+    </header>
+
+    <!-- KPI Cards -->
+    <section class="kpi-grid">
+      <div class="kpi-card highlight-green">
+        <div class="kpi-label">Online Right Now</div>
+        <div id="kpi-online" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Unique Players</div>
+        <div id="kpi-unique" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Logins (24h)</div>
+        <div id="kpi-logins" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Matches Started</div>
+        <div id="kpi-matches" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Active Online Rooms</div>
+        <div id="kpi-rooms" class="kpi-val">0</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Total Logged Events</div>
+        <div id="kpi-events" class="kpi-val">0</div>
+      </div>
+    </section>
+
+    <!-- Active Multiplayer Rooms -->
+    <section id="rooms-section" class="panel hidden">
+      <div class="panel-head">
+        <h2>🌐 Live Multiplayer Rooms</h2>
+        <span id="rooms-count-meta" class="muted">0 active</span>
+      </div>
+      <div id="rooms-grid" class="rooms-grid"></div>
+    </section>
+
+    <!-- Players / Sessions Table -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>👥 Players &amp; Sessions</h2>
+        <div class="panel-tools">
+          <input id="player-search" class="search-input" type="text" placeholder="Search username, IP, or room..." />
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Status</th>
+              <th>Player</th>
+              <th>Current Activity</th>
+              <th>Matches</th>
+              <th>Goals/Tries</th>
+              <th>Events</th>
+              <th>IP</th>
+              <th>Last Seen</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody id="players-tbody">
+            <tr><td colspan="9" class="empty-cell">No players logged in yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Live Activity Feed -->
+    <section class="panel">
+      <div class="panel-head">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+          <h2>📜 Activity Feed</h2>
+          <span id="user-filter-chip" class="chip chip-blue hidden">
+            Player: <strong id="user-filter-name"></strong>
+            <button id="btn-clear-user-filter" class="chip-x" title="Clear player filter">×</button>
+          </span>
+        </div>
+        <div class="panel-tools">
+          <select id="event-type-filter" class="select-input">
+            <option value="all">All Events</option>
+            <option value="login">Logins</option>
+            <option value="username_change">Username Changes</option>
+            <option value="match_start">Match Starts</option>
+            <option value="match_end">Match Finishes</option>
+            <option value="goal_scored">Goals Scored</option>
+            <option value="try_scored">Rugby Tries</option>
+            <option value="skill_move">Skill Moves</option>
+            <option value="lobby_host">Hosted Lobbies</option>
+            <option value="lobby_join">Joined Lobbies</option>
+            <option value="sport_switch">Sport Switches</option>
+            <option value="ws_host">WS Room Created</option>
+            <option value="ws_join">WS Room Joined</option>
+          </select>
+          <input id="event-search" class="search-input" type="text" placeholder="Search logs, room, details..." />
+          <button id="btn-clear-logs" class="btn-danger-outline" title="Delete all activity log entries">🗑 Clear Logs</button>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Time</th>
+              <th>Player</th>
+              <th>Event</th>
+              <th>Sport / Mode</th>
+              <th>Room</th>
+              <th>Details</th>
+              <th>IP</th>
+            </tr>
+          </thead>
+          <tbody id="events-tbody">
+            <tr><td colspan="7" class="empty-cell">No activity logged yet.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+
+  <script src="/admin.js?v=1"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+# Secrets & local environment config
+.env
+.env.local
+
+# Local SQLite databases
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.db
+
+# Node dependencies (installed on server via npm install)
+node_modules/
+npm-debug.log*

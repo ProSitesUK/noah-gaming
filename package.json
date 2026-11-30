@@ -1,9 +1,12 @@
 {
   "name": "striker3d-multiplayer-server",
-  "version": "1.0.1",
-  "description": "Zero-dependency WebSocket room relay server for Striker 3D Football & Rugby League on Ploi",
+  "version": "2.0.0",
+  "description": "Striker 3D Multiplayer WebSocket Relay, Activity Tracker & Private Admin Backend (SQLite + MySQL)",
   "main": "server.js",
   "scripts": {
     "start": "node server.js"
+  },
+  "dependencies": {
+    "mysql2": "^3.11.4"
   }
 }
