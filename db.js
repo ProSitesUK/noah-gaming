@@ -55,17 +55,27 @@ async function init() {
       throw new Error('DB_DRIVER=mysql requires mysql2. Run `npm install` on your server first.');
     }
 
-    mysqlPool = mysql.createPool({
-      host: process.env.DB_HOST || '127.0.0.1',
+    const dbHost = process.env.DB_HOST || '127.0.0.1';
+    const isLocalLoopback = dbHost === '127.0.0.1' || dbHost === 'localhost' || dbHost === '::1';
+    const poolConfig = {
+      host: dbHost,
       port: parseInt(process.env.DB_PORT || '3306', 10),
-      database: process.env.DB_NAME || 'striker3d',
-      user: process.env.DB_USER || 'root',
-      password: process.env.DB_PASS || '',
+      database: process.env.DB_NAME || process.env.DB_DATABASE || 'striker3d',
+      user: process.env.DB_USER || process.env.DB_USERNAME || 'root',
+      password: process.env.DB_PASS || process.env.DB_PASSWORD || '',
       waitForConnections: true,
       connectionLimit: 10,
       queueLimit: 0,
-      charset: 'utf8mb4'
-    });
+      charset: 'utf8mb4',
+      // MySQL 8 caching_sha2_password over local loopback (127.0.0.1) requires allowPublicKeyRetrieval
+      allowPublicKeyRetrieval: process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL
+        ? process.env.DB_ALLOW_PUBLIC_KEY_RETRIEVAL === 'true'
+        : isLocalLoopback
+    };
+    if (process.env.DB_SSL === 'true') {
+      poolConfig.ssl = { rejectUnauthorized: false };
+    }
+    mysqlPool = mysql.createPool(poolConfig);
 
     await mysqlPool.query(`
       CREATE TABLE IF NOT EXISTS admin_users (
